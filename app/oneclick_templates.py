@@ -28,7 +28,7 @@ from .wangp_features import normalize_profile
 ONECLICK_SCHEMA = "lowvram-oneclick/4.2"
 FASTH3_OMNI_MODEL = "minimax_h3_fasth3_omni"
 DEFAULT_RESOLUTION = "832x480"
-DEFAULT_STEPS = 8
+DEFAULT_STEPS = 8  # unverified_preset：占位值，8 vs 16 步对照待本机实测
 DEFAULT_FPS = 24
 DEFAULT_PROFILE = "4"
 DEFAULT_DURATION_S = 5.0
@@ -262,6 +262,10 @@ CAMERA_MOVE_PRESETS: list[dict] = [
 for _p in CAMERA_MOVE_PRESETS:
     _p.setdefault("model_type", FASTH3_OMNI_MODEL)
     _p.setdefault("profile", DEFAULT_PROFILE)
+    # v4.3.0：FastH3-Omni 默认 8 步 vs 16 步尚未成组对照，统一挂占位标记（绝不当作实测结论）
+    _p.setdefault("preset_status", "unverified_preset")
+    _p.setdefault("steps_status", "unverified_preset")
+    _p.setdefault("preset_note", "待本机实测：默认 8 步仍是占位值，8 vs 16 步对照数据未出。")
 
 _CAMERA_BY_ID = {p["id"]: p for p in CAMERA_MOVE_PRESETS}
 

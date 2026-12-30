@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import re
 import shutil
@@ -425,13 +426,17 @@ class VideoPostProcessor:
                 shutil.rmtree(wd, ignore_errors=True)
 
     def catalog(self) -> dict:
+        from .v43_presets import RIFE_V4_26, SEEDVR2_3B
+
         return {
             "items": [{"id": k, **v} for k, v in OP_SPECS.items()],
             "positions": list(POSITIONS),
             "ffmpeg": self.ffmpeg,
             "ffprobe": self.ffprobe,
             "output_root": str(self.output_root),
-            "note": "全部操作用系统 ffmpeg 真实执行；RIFE 只在检测到 ComfyUI 核心补帧节点时提示，本队列一律走 minterpolate 或 fps 滤镜。",
+            "rife_v4_26": copy.deepcopy(RIFE_V4_26),
+            "seedvr2_3b": copy.deepcopy(SEEDVR2_3B),
+            "note": "全部操作用系统 ffmpeg 真实执行；RIFE v4.26（rife4.26.pkl，SHA-256 待真机字节校验）与 SeedVR2 3B 原生放大为 v4.3.0 新模板，本队列的插帧仍走 minterpolate 或 fps 滤镜，AI 放大需在 ComfyUI 里跑。",
             "unverified": False,
         }
 

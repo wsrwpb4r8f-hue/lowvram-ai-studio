@@ -50,6 +50,11 @@ def rate_for_8gb(*, size_bytes: int = 0, filename: str = "", base_model: str = "
     return {"level": "caution", "label": "未知（先看详情）", "reason": "没有拿到文件大小，点详情查看或下载前再评估"}
 
 
+# v4.3.0：SDXL（sdxl_base / animagine_xl_4）不再进入默认下载推荐清单；
+# 旧配置里的 sdxl_checkpoint 仍可读（MODEL_FACTS 保留兼容），但不再推荐新下载。
+LEGACY_COMPAT_MODEL_KEYS = ("sdxl_base", "animagine_xl_4")
+
+
 # ---------------- 内置模型下载清单（不预下载） ----------------
 def build_catalog(config) -> list[dict]:
     hf = config.hf_endpoint
@@ -123,34 +128,6 @@ def build_catalog(config) -> list[dict]:
             "filename": "z_image_turbo_nvfp4.safetensors",
             "vram_8gb": {"level": "recommended", "label": "8GB 适合（仅限 RTX 50 系 Blackwell；文本编码器另算）", "reason": "4.51GB NVFP4 主干 + 文本编码器（qwen_3_4b 可换 fp8 5.63GB / fp4 3.48GB）+ ae.safetensors(335MB)，ComfyUI 自动卸载下 8GB 可跑（第三方估算，未验证）"},
             "note": "NVFP4 是 Blackwell（RTX 50 系）专属格式；还需 qwen_3_4b 文本编码器（text_encoders/）与 ae.safetensors（Flux 1 VAE，vae/）；ComfyUI 原生 Z-Image 模板（约需 v0.36+ 模板，现最新 v0.50）；工作台未内置 Z-Image 工作流（未验证，等本机实测）",
-        },
-        {
-            "key": "sdxl_base",
-            "name": "SDXL Base 1.0（sd_xl_base_1.0.safetensors）",
-            "purpose": "二次元 / 国风 模板底模（SDXL 通用）",
-            "size": "约 6.9GB",
-            "size_bytes": 6_900_000_000,
-            "source": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0",
-            "mirror_url": f"{hf}/stabilityai/stable-diffusion-xl-base-1.0/resolve/main/sd_xl_base_1.0.safetensors",
-            "license": "CreativeML OpenRAIL++-M",
-            "target_folder": "checkpoints",
-            "filename": "sd_xl_base_1.0.safetensors",
-            "vram_8gb": rate_for_8gb(size_bytes=6_900_000_000, filename="sd_xl_base_1.0.safetensors", base_model="SDXL"),
-            "note": "你本机已有 SDXL 可不用下；在设置里把「SDXL 文件名」填成你已安装的 checkpoint 名字",
-        },
-        {
-            "key": "animagine_xl_4",
-            "name": "Animagine XL 4.0（二次元 SDXL 底模，可选）",
-            "purpose": "二次元模板推荐底模",
-            "size": "约 6.9GB",
-            "size_bytes": 6_900_000_000,
-            "source": "https://huggingface.co/cagliostrolab/animagine-xl-4.0",
-            "mirror_url": f"{hf}/cagliostrolab/animagine-xl-4.0/resolve/main/animagine-xl-4.0.safetensors",
-            "license": "Fair AI Public License 1.0-SD（见模型卡）",
-            "target_folder": "checkpoints",
-            "filename": "animagine-xl-4.0.safetensors",
-            "vram_8gb": rate_for_8gb(size_bytes=6_900_000_000, filename="animagine-xl-4.0.safetensors", base_model="SDXL"),
-            "note": "可选；不装就用已有 SDXL 底模",
         },
         {
             "key": "realesrgan_x4plus",

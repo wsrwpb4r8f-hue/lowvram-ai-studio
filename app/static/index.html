@@ -11,7 +11,7 @@
     <div class="brand">
       <span class="logo">🎨</span>
       <div>
-        <div class="title">低显存 AI 工作台 <span class="badge-soft" id="verBadge">v4.2.0 · 未验证等本机实测</span></div>
+        <div class="title">低显存 AI 工作台 <span class="badge-soft" id="verBadge">v4.3.0 · 未验证等本机实测</span></div>
         <div class="sub">RTX 5070 8GB · 本地生图 / 生视频 / 成片 · 全程中文</div>
       </div>
     </div>
@@ -109,7 +109,6 @@
                 <option value="flux2_klein">FLUX.2 klein 4B（FP8 标准档）</option>
                 <option value="flux2_gguf">FLUX.2 klein 4B GGUF（需 ComfyUI-GGUF）</option>
                 <option value="zimage_turbo">Z-Image Turbo NVFP4（RTX 50 系）</option>
-                <option value="sdxl">SDXL</option>
               </select></label>
             </div>
             <div class="row wrap">
@@ -293,7 +292,7 @@
         <h2>搜索模型</h2>
         <div class="row wrap">
           <select id="modelSource"><option value="hf">Hugging Face</option><option value="civitai">Civitai</option></select>
-          <input id="modelQuery" placeholder="例如：FLUX.2 klein / SDXL anime / upscale" />
+          <input id="modelQuery" placeholder="例如：FLUX.2 klein / Qwen-Image-Edit / upscale" />
           <button class="btn small primary" id="btnModelSearch">搜索</button>
         </div>
         <div id="modelResults" class="result-grid"></div>
@@ -460,6 +459,16 @@
           <div class="hint">漫剧分镜直接复用现有 storyboard.py 流程（逐镜 ComfyUI 出首帧 → WanGP 图生视频 → ffmpeg 合成）。BGM 情绪与字幕样式是随工程保存的建议（内置烧录仍用默认白字黑描边样式）；真实 GPU 路径未验证，等本机实测。</div>
         </details>
       </div>
+      <div class="card">
+        <h2>🃏 32 张全链路提示词卡片（只读 · 一键填入）</h2>
+        <div class="hint">来自内置卡片库（生图 8 · 运镜 10 · 漫剧 7 · 声音 5 · 秘籍 2），原文照搬不改字。点卡片上的「填入」会写进对应提示词框并切到对应页签（生图提示词 / 生视频提示词 / 成片剧本 / 配音语气 / BGM 描述）；「复制」只复制到剪贴板。</div>
+        <div class="row wrap">
+          <div id="pcCatTabs" class="row wrap"></div>
+          <input id="pcQuery" placeholder="搜标题 / 提示词 / 备注" style="min-width:220px" />
+        </div>
+        <div id="pcCount" class="hint"></div>
+        <div id="pcGrid" class="style-grid"></div>
+      </div>
     </section>
 
     <!-- ============ LoRA 库 ============ -->
@@ -468,7 +477,7 @@
         <div class="row wrap">
           <button class="btn primary" id="btnLoraScan">🔍 只读扫描 LoRA 目录</button>
           <input id="loraQuery" placeholder="搜名字 / 触发词 / 分类" />
-          <select id="loraArch"><option value="">全部架构</option><option value="sdxl">SDXL</option><option value="flux2_klein">FLUX.2 klein</option><option value="flux1">FLUX.1</option><option value="zimage">Z-Image</option><option value="sd15">SD 1.5</option><option value="unknown">未知</option></select>
+          <select id="loraArch"><option value="">全部架构</option><option value="sdxl">SDXL（旧兼容）</option><option value="flux2_klein">FLUX.2 klein</option><option value="flux1">FLUX.1</option><option value="zimage">Z-Image</option><option value="sd15">SD 1.5</option><option value="unknown">未知</option></select>
           <label class="check"><input type="checkbox" id="loraFav" /> 只看收藏</label>
           <span class="hint" id="loraDir"></span>
         </div>

@@ -1,12 +1,25 @@
-# 低显存 AI 工作台（lowvram-ai-studio）— 交付报告（v4.2.0）
+# 低显存 AI 工作台（lowvram-ai-studio）— 交付报告（v4.3.0 骨架）
 
-> 版本：**v4.2.0（2026-12-30）** ← 基线 v4.1.0（GitHub Release `v4.1.0`，见下文存档）
-> 本版新增：**⚡ 一键模板**——首帧抄运镜 8 张卡（`minimax_h3_fasth3_omni` Ref2VA `image_refs` + `video_prompt_type="I"` + `profile 4`）与漫剧分镜 4 张卡（9:16 竖屏，直接展开成现有 `storyboard.py` 工程）；严格增量，不改现有核心逻辑与 v4.1.0 八项真机修复。
-> 发行包：`/workspace/lowvram-ai-studio-v4.2.0.zip`（SHA-256 见 `SHA256SUMS.txt`）
+> 版本：**v4.3.0 骨架（2026-12-30，本地开发分支 `feat/v4.3-skeleton`，未推送 / 未打 tag / 未发布）** ← 基线 v4.2.0
+> 本版骨架：去 SDXL 默认引用、32 张全链路提示词卡片、Qwen-Image-Edit-2511 / SeedVR2 3B / RIFE v4.26 / Qwen3-TTS 1.7B-CustomVoice 严格串行；未真机验证数值一律标 `pending_real_device_test` / `unverified_preset`（待本机实测，等神里绫华数据回填后正式发版）。
+> 发行包：无（本次不打包、不改旧 v4.2.0 等 zip）
 
 ---
 
-## v4.2.0 新增摘要（本次）
+## v4.3.0 骨架摘要（本次）
+
+1. **清除 SDXL 默认引用**：`app/templates.py` 的二次元 / 国风模板改用 FLUX.2/3 Klein（`flux2_klein_4b`）、所有默认模板 `fallback_model_keys` 清空；`app/model_center.py` 默认下载推荐清单移除 `sdxl_base` / `animagine_xl_4`；前端生图引擎下拉移除 SDXL。`MODEL_FACTS["sdxl_base"]` / `animagine_xl_4` / `sdxl_checkpoint` 保留 `legacy_compat` 兼容读取，不报错但不再默认推荐。
+2. **32 张全链路提示词卡片**：新增只读模块 `app/prompt_cards.py`（生图 8 / 运镜 10 / 漫剧 7 / 声音 5 / 秘籍 2，原文照搬 `mini-apps/ai-prompt-deck/index.html`），每张带 `fill_target`；新增只读路由 `GET /api/v2/prompt-cards`（支持 `cat` / `q`）与 `GET /api/v2/prompt-cards/{card_id}`，沿用现有 LAN 鉴权；前端「⚡ 一键模板」页新增卡片区，可一键填入生图 / 生视频 / 成片剧本 / 配音语气 / BGM 提示词框。
+3. **Qwen-Image-Edit-2511 改图模板**：新增 `app/v43_presets.py` 预设与 `workflows.build_qwen_image_edit_2511`。文件口径：`ComfyUI/models/unet/qwen-image-edit-2511-Q4_K_M.gguf`（12.84GB，UnetLoaderGGUF）+ `text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors`（9.38GB，可换 nvfp4 6.11GB）+ `vae/qwen_image_vae.safetensors`（0.25GB）。节点链：`ModelSamplingAuraFlow(shift=3.1)` → `CFGNorm(strength=1)`；`CLIPLoader(type="qwen_image")`；`ImageScaleToTotalPixels(lanczos, 1MP)`；正/负 `TextEncodeQwenImageEditPlus`（最多 image1/2/3）都过 `FluxKontextMultiReferenceLatentMethod(index_timestep_zero)`；原版 20–40 步（默认保守 28，标 `pending_real_device_test`）/ CFG 3~4（默认 3.5，越界抛错）/ euler+simple。
+4. **SeedVR2 3B 原生放大 + RIFE v4.26**：`workflows.build_seedvr2_upscale`（ComfyUI ≥ v0.28 原生节点 SeedVR2Preprocess / SeedVR2Conditioning / SeedVR2TemporalChunk / SeedVR2TemporalMerge / SeedVR2PostProcessing）：主模 `seedvr2_3b_int8_convrot.safetensors`（3.46GB，备选 nvfp4 2.00GB）+ `seedvr2_ema_vae_fp16.safetensors`（501MB）；KSampler 1 步 / CFG=1；VAE Encode/Decode (Tiled) tile_size=512、overlap=128；Split auto，手动 `frames_per_chunk` 校验 4n+1；`color_correction_method` 强制默认 `lab`（可选 wavelet，传 none 直接报错）。`RIFE_V4_26` 记录 `rife4.26.pkl`（24.6MB）与 SHA-256 `45c7f74156704769dc9f85cfcaf8552e1e926f9399dcfa3a553dee88fac6f53f`，提供只读 `verify_rife_file()`，标 `pending_real_device_test`。
+5. **Qwen3-TTS 1.7B-CustomVoice / Kokoro v1.1-zh 严格串行**：`app/config.py` 默认模型改 `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice`、`attn=sdpa`（`dtype=bfloat16`，免 Windows 编译 flash-attn）；`app/audio_pipeline.py` 内置 5 位原生中文音色（Vivian / Serena / Uncle_Fu / Dylan / Eric），标注只有 1.7B 支持 `instruct`（0.6B 忽略）；24kHz 单声道混音统一 `aresample=48000` + `loudnorm=I=-16:TP=-1.5:LRA=11`；语音任务走现有 `GpuMutex(audio)` 与生图/生视频严格串行。
+6. **占位标记（绝不写假数据）**：`PENDING_PRESETS` 列出 flux3 默认步数（占位 16）、FastH3-Omni 8 vs 16 步（占位 8）、BUNNY/Combat LoRA 权重（占位 None），统一 `unverified_preset` / 待本机实测；模板与一键运镜 preset 也都带 `preset_status=unverified_preset`。
+7. **新路由**：`GET /api/v2/prompt-cards`、`GET /api/v2/prompt-cards/{card_id}`、`GET /api/v2/v43/presets`；`POST /api/v2/workflows/preview` 新增 `qwen_image_edit_2511` / `seedvr2_3b` 引擎。
+8. **测试**：新增 `tests/test_v4_3_skeleton.py`（17 条）；完整 pytest **423 passed**（原 406 + 新 17）与 `node --check app/static/app.js` 通过；版本 4.3.0，未改 `.github/workflows/*.yml`，未动任何旧版 zip 与 `/workspace/agentdeck`。
+
+---
+
+## v4.2.0 新增摘要（存档）
 
 1. **新模块 `app/oneclick_templates.py`**：
    - 运镜模板 8 个（缓慢推近 / 电影拉远 / 左右摇移 / 360° 环绕 / 俯拍升起 / 一镜到底跟拍 / 希区柯克变焦 / 微手持呼吸感）：每个含 `id` / `name` / `description` / `motion_prompt_en` / `motion_prompt_zh` / `recommended_duration_s` / `recommended_steps=8` / `recommended_resolution=832x480` / `default_intensity` / `intensity_modifiers`（subtle / medium / strong，中英文）。

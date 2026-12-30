@@ -10,7 +10,7 @@
 
 request.json 字段（全部 UTF-8）：
     model        必填，HF 模型 id 或本地目录，例如
-                 "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
+                 "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
     mode         可选，custom / design / clone；缺省按模型名判断
     text         必填，要合成的文本
     language     可选，默认 "Chinese"（也支持 "Auto"）
@@ -21,7 +21,7 @@ request.json 字段（全部 UTF-8）：
     x_vector_only 可选，true 时不需要 ref_text（音色相似度会略降）
     device       可选，默认 "cuda:0"
     dtype        可选，默认 "bfloat16"
-    attn         可选，默认 "flash_attention_2"；没有 flash-attn 时自动回退 sdpa
+    attn         可选，默认 "sdpa"（v4.3.0：Windows 8GB 固定 bfloat16 + sdpa，免编译 flash-attn）
     out          必填，输出 .wav 路径
 
 输出：stdout 打印一行 JSON {"ok": true, "out": ..., "sample_rate": ...}；
@@ -77,7 +77,7 @@ def main() -> None:
     language = req.get("language") or "Chinese"
     device = req.get("device") or "cuda:0"
     dtype_name = req.get("dtype") or "bfloat16"
-    attn = req.get("attn") or "flash_attention_2"
+    attn = req.get("attn") or "sdpa"
 
     try:
         import torch
@@ -131,6 +131,8 @@ def main() -> None:
             kwargs = {"text": text, "language": language, "speaker": speaker}
             instruct = (req.get("instruct") or "").strip()
             if instruct:
+                if "1.7b" not in model.lower():
+                    print("[warn] 只有 1.7B 支持 instruct 情绪指令；0.6B 会忽略 instruct", file=sys.stderr)
                 kwargs["instruct"] = instruct
             wavs, sr = tts.generate_custom_voice(**kwargs)
 

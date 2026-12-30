@@ -66,9 +66,12 @@ def test_auto_tune_for_distilled_checkpoint():
 def test_required_model_files_override(cfg):
     cfg.set("comfyui.model_files.sdxl_checkpoint", "my_sdxl.safetensors")
     cfg.set("comfyui.model_files.flux_klein_unet", "my_klein4b.safetensors")
-    req_sdxl = required_model_files(get_template("anime"), cfg)
+    # v4.3.0：anime 模板已改用 FLUX.2/3 Klein；SDXL 仅保留旧配置兼容路径
+    req_sdxl = required_model_files({"id": "legacy_sdxl", "engine": "sdxl", "model_key": "sdxl_base"}, cfg)
     assert req_sdxl[0]["filename"] == "my_sdxl.safetensors"
     assert req_sdxl[0]["folder"] == "checkpoints"
+    req_anime = required_model_files(get_template("anime"), cfg)
+    assert {r["role"] for r in req_anime} == {"unet", "clip", "vae"}
     req_flux = required_model_files(get_template("realistic"), cfg)
     roles = {r["role"]: r for r in req_flux}
     assert roles["unet"]["filename"] == "my_klein4b.safetensors"

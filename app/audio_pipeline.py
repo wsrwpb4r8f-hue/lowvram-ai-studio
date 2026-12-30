@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import storyboard
+from .v43_presets import QWEN3_TTS_17B_LOAD_PARAMS, QWEN3_TTS_17B_MODEL, QWEN3_TTS_CHINESE_VOICES, instruct_supported_by
 from .media_tools import (
     command_to_text,
     find_ffmpeg,
@@ -41,15 +42,14 @@ from .media_tools import (
 
 SCHEMA = "lowvram-audio/3.0"
 LOUDNORM = "loudnorm=I=-16:TP=-1.5:LRA=11"
+TTS_NATIVE_SAMPLE_RATE = 24000  # Qwen3-TTS / Kokoro 原生 24kHz 单声道
+MIX_SAMPLE_RATE = 48000  # 与 ffmpeg 混音统一升采样至 48kHz
 AUDIO_EXTS = {".wav", ".mp3", ".flac", ".m4a", ".ogg", ".aac", ".opus"}
 
-# Qwen3-TTS CustomVoice 官方 9 个预置音色（README 表格，已核实）
-QWEN_SPEAKERS = [
-    {"id": "Vivian", "label": "Vivian · 明亮微叛逆年轻女声（中文）"},
-    {"id": "Serena", "label": "Serena · 温柔年轻女声（中文）"},
-    {"id": "Uncle_Fu", "label": "Uncle_Fu · 低沉醇厚男声（中文）"},
-    {"id": "Dylan", "label": "Dylan · 北京口音青年男声（中文）"},
-    {"id": "Eric", "label": "Eric · 成都口音男声（中文）"},
+# v4.3.0：Qwen3-TTS 1.7B-CustomVoice 内置 5 位原生中文音色（单点来源 app/v43_presets.py）
+QWEN_SPEAKERS = [dict(v) for v in QWEN3_TTS_CHINESE_VOICES]
+# 旧版 0.6B 也支持的非中文音色（仅兼容历史配置，默认模型已改为 1.7B-CustomVoice）
+QWEN_OTHER_SPEAKERS = [
     {"id": "Ryan", "label": "Ryan · 节奏感强的男声（英文）"},
     {"id": "Aiden", "label": "Aiden · 阳光美式男声（英文）"},
     {"id": "Ono_Anna", "label": "Ono_Anna · 轻快日语女声（日文）"},
@@ -70,12 +70,21 @@ KOKORO_VOICES = [
 
 TTS_SPECS = {
     "qwen3_tts": {
-        "name": "Qwen3-TTS（本地 GPU）",
+        "name": "Qwen3-TTS 1.7B-CustomVoice（本地 GPU）",
         "kind": "gpu",
         "license": "Apache-2.0",
-        "vram": "CustomVoice 0.6B ≈ 2.8GB / 1.7B ≈ 3.8GB；Base 克隆 0.6B ≈ 5.6GB、1.7B ≈ 7.5GB（社区实测 bf16+SDPA，开 FlashAttention2 再省 15–20%）",
+        "vram": "CustomVoice 0.6B ≈ 2.8GB / 1.7B ≈ 3.8GB；Base 克隆 0.6B ≈ 5.6GB、1.7B ≈ 7.5GB（Windows 8GB 固定 bfloat16 + sdpa，免编译 flash-attn）",
         "clone": True,
         "voices": QWEN_SPEAKERS,
+        "extra_voices": QWEN_OTHER_SPEAKERS,
+        "model_default": QWEN3_TTS_17B_MODEL,
+        "load_params": dict(QWEN3_TTS_17B_LOAD_PARAMS),
+        "instruct_supported": True,
+        "instruct_note": "只有 1.7B 支持 instruct 情绪指令；0.6B 会忽略 instruct。",
+        "native_sample_rate": TTS_NATIVE_SAMPLE_RATE,
+        "mix_sample_rate": MIX_SAMPLE_RATE,
+        "loudnorm": LOUDNORM,
+        "serial": "必须走现有 GpuMutex（task=audio）与生图/生视频严格串行，杜绝 8GB OOM",
         "doc": "https://github.com/QwenLM/Qwen3-TTS",
     },
     "kokoro_onnx": {
@@ -192,7 +201,7 @@ class AudioRegistry:
             ok, why = False, ""
             if bid == "qwen3_tts":
                 ok_py, why_py = self._python_ok("audio.qwen.python")
-                model = str(self._cfg("audio.qwen.model", "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice") or "")
+                model = str(self._cfg("audio.qwen.model", QWEN3_TTS_17B_MODEL) or "")
                 ok = ok_py and bool(model)
                 why = why_py if not ok_py else ("" if model else "未设置 audio.qwen.model")
             elif bid == "kokoro_onnx":
@@ -356,20 +365,23 @@ class AudioRegistry:
         try:
             if bid == "qwen3_tts":
                 python = str(self._cfg("audio.qwen.python", "") or "")
-                model = str(self._cfg("audio.qwen.model", "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice") or "")
+                model = str(self._cfg("audio.qwen.model", QWEN3_TTS_17B_MODEL) or "")
+                req_instruct = instruct or str(self._cfg("audio.qwen.instruct", "") or "")
                 req = {
                     "model": model,
                     "mode": str(self._cfg("audio.qwen.mode", "") or ""),
                     "text": text,
                     "language": language or "Chinese",
                     "speaker": voice or str(self._cfg("audio.qwen.speaker", "Vivian") or "Vivian"),
-                    "instruct": instruct or str(self._cfg("audio.qwen.instruct", "") or ""),
+                    "instruct": req_instruct,
+                    "instruct_supported": instruct_supported_by(model),
                     "ref_audio": ref_audio or str(self._cfg("audio.qwen.ref_audio", "") or ""),
                     "ref_text": ref_text or str(self._cfg("audio.qwen.ref_text", "") or ""),
                     "x_vector_only": bool(self._cfg("audio.qwen.x_vector_only", False)),
                     "device": str(self._cfg("audio.qwen.device", "cuda:0") or "cuda:0"),
                     "dtype": str(self._cfg("audio.qwen.dtype", "bfloat16") or "bfloat16"),
-                    "attn": str(self._cfg("audio.qwen.attn", "flash_attention_2") or "flash_attention_2"),
+                    "attn": str(self._cfg("audio.qwen.attn", "sdpa") or "sdpa"),
+                    "native_sample_rate": TTS_NATIVE_SAMPLE_RATE,
                     "out": str(out),
                 }
                 req_path.write_text(json.dumps(req, ensure_ascii=False), encoding="utf-8")
@@ -692,7 +704,7 @@ class AudioPipeline:
                 reason="没有可用的本地配音后端，已保留纯视频 / 本地 BGM / .srt 字幕（不会生成假配音）",
                 hints=[f"{i['name']}：{i['reason'] or '不可用'}" for i in st["items"]],
                 how_to=[
-                    "GPU 方案：另建 Python 3.12 环境 pip install -U qwen-tts，在设置里填该环境的 python.exe 与模型（Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice，约 2.8GB 显存）",
+                    "GPU 方案：另建 Python 3.12 环境 pip install -U qwen-tts，在设置里填该环境的 python.exe 与模型（Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice，约 3.8GB 显存；Windows 用 bfloat16 + sdpa，免编译 flash-attn）",
                     "CPU 方案：pip install kokoro soundfile \"misaki[zh]\"，在设置里填该环境的 python.exe（不占显存）",
                     "自备 CLI：在设置里填 audio.custom_tts_cmd，占位符 {text_file} {out} {voice} {lang}",
                 ],

@@ -160,7 +160,7 @@ async def test_image_oom_retry_three_step_changes(cfg):
     jm, comfy, wangp = build_jobs(cfg)
     comfy.oom_times = 3
     comfy.choices_map["CheckpointLoaderSimple"] = ["sd_xl_base_1.0.safetensors"]
-    job = jm.submit_image({"template_id": "anime", "prompt": "1girl", "seed": 5})
+    job = jm.submit_image({"template_id": "realistic", "prompt": "1girl", "seed": 5})
     await wait_job(jm, job)
     assert job.status == "done", job.error
     assert comfy.oom_times == 0
@@ -172,7 +172,7 @@ async def test_image_oom_retry_three_step_changes(cfg):
     meta = json.loads(open(job.result["items"][0]["path"] + ".json", encoding="utf-8").read())
     assert meta["params"]["low_vram"] is True
     assert meta["params"]["width"] == 496 and meta["params"]["height"] == 728
-    assert meta["params"]["steps"] == 16
+    assert meta["params"]["steps"] == 4  # flux2 klein 4 步已在下限，不再降步数
     # 第二次提交的工作流使用了分块 VAE
     wf2 = comfy.client.submitted[1]
     assert any(n["class_type"] == "VAEDecodeTiled" for n in wf2.values())

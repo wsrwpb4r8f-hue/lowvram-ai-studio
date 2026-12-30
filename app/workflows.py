@@ -280,6 +280,7 @@ def build_flux2_txt2img(
     cfg: float = 1.0,
     filename_prefix: str = "LVStudio_flux2",
     loras: list[dict] | None = None,
+    tiled_vae: bool = False,
 ) -> dict:
     if steps is None:
         steps = default_klein_steps(unet, clip)
@@ -310,7 +311,9 @@ def build_flux2_txt2img(
             scheduler="simple",
             denoise=1.0,
         ),
-        "8": _node("VAEDecode", samples=["7", 0], vae=["3", 0]),
+        "8": _node("VAEDecode", samples=["7", 0], vae=["3", 0])
+        if not tiled_vae
+        else _node("VAEDecodeTiled", samples=["7", 0], vae=["3", 0], tile_size=512, overlap=64, temporal_size=64, temporal_overlap=8),
         "9": _node("SaveImage", filename_prefix=filename_prefix, images=["8", 0]),
     })
     validate_workflow(p)
@@ -380,9 +383,9 @@ def validate_workflow(prompt: dict) -> None:
             if isinstance(val, list) and len(val) == 2 and isinstance(val[0], str) and isinstance(val[1], int):
                 if val[0] not in ids:
                     raise WorkflowError(f"节点 {nid}.{key} 引用了不存在的节点 {val[0]}")
-    # 至少有一个 SaveImage 输出
-    if not any(n.get("class_type") == "SaveImage" for n in prompt.values()):
-        raise WorkflowError("工作流缺少 SaveImage 输出节点")
+    # 至少有一个输出节点（v4.3：视频工作流用 SaveVideo；图片仍用 SaveImage / SaveImageAdvanced）
+    if not any(n.get("class_type") in ("SaveImage", "SaveImageAdvanced", "SaveVideo") for n in prompt.values()):
+        raise WorkflowError("工作流缺少 SaveImage / SaveVideo 输出节点")
 
 
 def workflow_model_refs(prompt: dict) -> dict[str, list[str]]:
@@ -526,6 +529,231 @@ def build_zimage_turbo_txt2img(
     validate_workflow(p)
     return p
 
+
+# ============================ v4.3.0：Qwen-Image-Edit-2511（改图） ============================
+def build_qwen_image_edit_2511(
+    *,
+    unet_gguf: str,
+    clip: str,
+    vae: str,
+    image_name: str,
+    prompt: str,
+    negative: str = "",
+    seed: int = 0,
+    steps: int | None = None,
+    cfg: float | None = None,
+    extra_images: list[str] | None = None,
+    filename_prefix: str = "LVStudio_qwen_edit",
+    loras: list[dict] | None = None,
+) -> dict:
+    """Qwen-Image-Edit-2511 改图工作流（骨架，未真机跑通，等本机实测）。
+
+    节点链依据 docs.comfy.org（2026-12-24）与 comfy.org 模板：
+    - ``UnetLoaderGGUF`` → ``ModelSamplingAuraFlow(shift=3.1)`` → ``CFGNorm(strength=1)``；
+    - ``CLIPLoader(type="qwen_image")`` + ``VAELoader(qwen_image_vae)``；
+    - ``ImageScaleToTotalPixels(lanczos, 1MP)`` 控显存；
+    - 正/负 ``TextEncodeQwenImageEditPlus``（最多 image1/2/3）**都经过**
+      ``FluxKontextMultiReferenceLatentMethod(index_timestep_zero)``，防串角色；
+    - ``KSampler``：原版 20–40 步（默认保守 28，标 pending_real_device_test）、CFG 3~4（默认 3.5）、
+      euler + simple；严禁 CFG 1 或 7+。
+    """
+    from .v43_presets import (
+        QWEN_EDIT_2511_CFGNORM_STRENGTH,
+        QWEN_EDIT_2511_REFERENCE_METHOD,
+        QWEN_EDIT_2511_SHIFT,
+        validate_qwen_edit_cfg,
+        validate_qwen_edit_steps,
+    )
+
+    steps_v = validate_qwen_edit_steps(steps)
+    cfg_v = validate_qwen_edit_cfg(cfg)
+    extras = [str(x).strip() for x in (extra_images or []) if str(x).strip()]
+    if len(extras) > 2:
+        raise WorkflowError("Qwen-Image-Edit-2511 最多 3 张参考图（image1 + 最多 2 张额外参考图）")
+
+    p: dict[str, Any] = {
+        "1": _node("UnetLoaderGGUF", unet_name=unet_gguf),
+        "2": _node("CLIPLoader", clip_name=clip, type="qwen_image", device="default"),
+        "3": _node("VAELoader", vae_name=vae),
+        "4": _node("LoadImage", image=image_name),
+        "5": _node("ImageScaleToTotalPixels", image=["4", 0], upscale_method="lanczos", megapixels=1.0),
+    }
+    image_refs: dict[str, list] = {"image1": ["5", 0]}
+    next_id = 40
+    for i, img in enumerate(extras, start=2):
+        load_id, scale_id = str(next_id), str(next_id + 1)
+        next_id += 2
+        p[load_id] = _node("LoadImage", image=img)
+        p[scale_id] = _node("ImageScaleToTotalPixels", image=[load_id, 0], upscale_method="lanczos", megapixels=1.0)
+        image_refs[f"image{i}"] = [scale_id, 0]
+
+    model_ref = ["1", 0]
+    for it in normalize_loras(loras):
+        model_ref = add_lora_model_only(p, model_ref, it["name"], it["strength"])
+
+    p["10"] = _node("ModelSamplingAuraFlow", model=model_ref, sampling="flow", shift=float(QWEN_EDIT_2511_SHIFT))
+    p["11"] = _node("CFGNorm", model=["10", 0], pre_cfg=False, strength=float(QWEN_EDIT_2511_CFGNORM_STRENGTH))
+    p["6"] = _node("VAEEncode", pixels=["5", 0], vae=["3", 0])
+    p["12"] = _node("TextEncodeQwenImageEditPlus", clip=["2", 0], prompt=prompt, vae=["3", 0], **image_refs)
+    p["13"] = _node(
+        "FluxKontextMultiReferenceLatentMethod",
+        conditioning=["12", 0],
+        reference_latents_method=QWEN_EDIT_2511_REFERENCE_METHOD,
+    )
+    p["14"] = _node("TextEncodeQwenImageEditPlus", clip=["2", 0], prompt=negative or "", vae=["3", 0], **image_refs)
+    p["15"] = _node(
+        "FluxKontextMultiReferenceLatentMethod",
+        conditioning=["14", 0],
+        reference_latents_method=QWEN_EDIT_2511_REFERENCE_METHOD,
+    )
+    p["16"] = _node(
+        "KSampler",
+        model=["11", 0],
+        positive=["13", 0],
+        negative=["15", 0],
+        latent_image=["6", 0],
+        seed=int(seed),
+        steps=int(steps_v),
+        cfg=float(cfg_v),
+        sampler_name="euler",
+        scheduler="simple",
+        denoise=1.0,
+    )
+    p["17"] = _node("VAEDecode", samples=["16", 0], vae=["3", 0])
+    p["18"] = _node("SaveImage", filename_prefix=filename_prefix, images=["17", 0])
+    validate_workflow(p)
+    return p
+
+
+# ============================ v4.3.0：SeedVR2 3B 原生放大 ============================
+def build_seedvr2_upscale(
+    *,
+    video_file: str,
+    unet: str = "seedvr2_3b_int8_convrot.safetensors",
+    vae: str = "seedvr2_ema_vae_fp16.safetensors",
+    seed: int = 0,
+    scale_multiplier: int = 2,
+    chunking_mode: str = "auto",
+    frames_per_chunk: int | None = None,
+    color_correction_method: str | None = None,
+    filename_prefix: str = "video/Upscaled_seedVR2",
+) -> dict:
+    """SeedVR2 3B 原生放大工作流（ComfyUI ≥ v0.28.0 内置节点，骨架未真机跑通）。
+
+    锁死避坑：
+    - ``KSampler`` 1 步 / CFG=1 / euler + simple / denoise 1.0；
+    - ``VAEEncodeTiled``/``VAEDecodeTiled`` ``tile_size=512, overlap=128, temporal_size=64, temporal_overlap=8``；
+    - ``SeedVR2TemporalChunk``（Split SeedVR2 Latent）默认 ``auto``；手动 ``frames_per_chunk`` 必须 4n+1；
+    - ``SeedVR2PostProcessing``（Post-Process SeedVR2 Output）
+      ``color_correction_method`` 强制默认 ``lab``（可选 ``wavelet``，不得为 ``none``）。
+    """
+    from .v43_presets import (
+        SEEDVR2_TEMPORAL_OVERLAP,
+        SEEDVR2_TEMPORAL_SIZE,
+        SEEDVR2_TILE_OVERLAP,
+        SEEDVR2_TILE_SIZE,
+        choose_color_correction_method,
+        seedvr2_chunk_inputs,
+    )
+
+    mode_inputs = seedvr2_chunk_inputs(chunking_mode, frames_per_chunk)
+    cc = choose_color_correction_method(color_correction_method)
+    mult = int(scale_multiplier)
+    if mult < 1 or mult > 4:
+        raise WorkflowError("SeedVR2 scale_multiplier 需要在 1–4 之间（官方模板默认 2）")
+
+    p: dict[str, Any] = {
+        "1": _node("LoadVideo", file=video_file),
+        "2": _node("GetVideoComponents", video=["1", 0]),
+        "3": _node(
+            "ResizeImageMaskNode",
+            input=["2", 0],
+            resize_type="scale by multiplier",
+            **{"resize_type.multiplier": mult},
+            scale_method="lanczos",
+        ),
+        "4": _node("SeedVR2Preprocess", resized_images=["3", 0]),
+        "5": _node("VAELoader", vae_name=vae),
+        "6": _node("UNETLoader", unet_name=unet, weight_dtype="default"),
+        "7": _node(
+            "VAEEncodeTiled",
+            pixels=["4", 0],
+            vae=["5", 0],
+            tile_size=SEEDVR2_TILE_SIZE,
+            overlap=SEEDVR2_TILE_OVERLAP,
+            temporal_size=SEEDVR2_TEMPORAL_SIZE,
+            temporal_overlap=SEEDVR2_TEMPORAL_OVERLAP,
+        ),
+        "8": _node("SeedVR2TemporalChunk", latent=["7", 0], temporal_overlap=0, **mode_inputs),
+        "9": _node("ComfySwitchNode", on_false=["7", 0], on_true=["8", 0], switch=True),
+        "10": _node("SeedVR2Conditioning", model=["6", 0], vae_conditioning=["9", 0]),
+        "11": _node(
+            "KSampler",
+            model=["6", 0],
+            positive=["10", 0],
+            negative=["10", 1],
+            latent_image=["9", 0],
+            seed=int(seed),
+            steps=1,
+            cfg=1.0,
+            sampler_name="euler",
+            scheduler="simple",
+            denoise=1.0,
+        ),
+        "12": _node("SeedVR2TemporalMerge", latents=["11", 0], temporal_overlap=["8", 1]),
+        "13": _node("ComfySwitchNode", on_false=["11", 0], on_true=["12", 0], switch=True),
+        "14": _node(
+            "VAEDecodeTiled",
+            samples=["13", 0],
+            vae=["5", 0],
+            tile_size=SEEDVR2_TILE_SIZE,
+            overlap=SEEDVR2_TILE_OVERLAP,
+            temporal_size=SEEDVR2_TEMPORAL_SIZE,
+            temporal_overlap=SEEDVR2_TEMPORAL_OVERLAP,
+        ),
+        "15": _node(
+            "SeedVR2PostProcessing",
+            images=["14", 0],
+            original_resized_images=["3", 0],
+            color_correction_method=cc,
+        ),
+        "16": _node(
+            "CreateVideo",
+            images=["15", 0],
+            audio=["2", 1],
+            fps=["2", 2],
+            bit_depth=["2", 3],
+            chroma_subsampling="auto",
+            codec="none",
+            color_space="sRGB",
+        ),
+        "17": _node(
+            "SaveVideo",
+            filename_prefix=filename_prefix,
+            format="auto",
+            **{"format.codec": "auto"},
+            video=["16", 0],
+        ),
+    }
+    validate_workflow(p)
+    return p
+
+
+QWEN_EDIT_NODES = (
+    "UnetLoaderGGUF",
+    "ImageScaleToTotalPixels",
+    "TextEncodeQwenImageEditPlus",
+    "FluxKontextMultiReferenceLatentMethod",
+    "CFGNorm",
+    "ModelSamplingAuraFlow",
+)
+SEEDVR2_NODES = (
+    "SeedVR2Preprocess",
+    "SeedVR2Conditioning",
+    "SeedVR2TemporalChunk",
+    "SeedVR2TemporalMerge",
+    "SeedVR2PostProcessing",
+)
 
 GGUF_NODES = ("UnetLoaderGGUF", "CLIPLoaderGGUF")
 ZIMAGE_NODES = ("ModelSamplingAuraFlow", "EmptySD3LatentImage")

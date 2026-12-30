@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, doctor, error_translator, experimental, oneclick_templates, prompt_tools, setup_wizard, storyboard, wildcards
+from . import __version__, doctor, error_translator, experimental, oneclick_templates, prompt_cards, prompt_tools, setup_wizard, storyboard, v43_presets, wildcards
 from .agentdeck_bridge import BridgeState, build_bridge_router
 from .audio_pipeline import AudioPipeline, AudioRegistry
 from .backup_center import BackupCenter, BackupError
@@ -35,7 +35,7 @@ from .processes import ProcessManager
 from .reverse_prompt import ReverseRegistry, polish_prompt
 from .security import mask_secret
 from .templates import effective_params, get_template, list_templates, required_model_files, template_model_family
-from .workflows import build_flux2_gguf_txt2img, build_sdxl_txt2img, build_zimage_turbo_txt2img
+from .workflows import build_flux2_gguf_txt2img, build_qwen_image_edit_2511, build_sdxl_txt2img, build_seedvr2_upscale, build_zimage_turbo_txt2img
 from .video_post import PostError, VideoPostProcessor, VideoPostQueue
 from .vram import GpuMonitor
 
@@ -979,7 +979,7 @@ def create_app(config: Config | None = None, ctx: AppContext | None = None) -> F
                 "gguf": "ComfyUI-GGUF 的 UnetLoaderGGUF（FLUX.2 klein GGUF 需要）",
                 "sam3": "SAM3_Detect（ComfyUI ≥ v0.20.0 原生抠图）",
                 "frame_interpolation": "FrameInterpolate（ComfyUI ≥ v0.20.1 原生补帧）",
-                "seedvr2": "Pre-Process SeedVR2 Input（ComfyUI ≥ v0.28.0 原生视频放大）",
+                "seedvr2": "SeedVR2Preprocess（显示名 Pre-Process SeedVR2 Input；ComfyUI ≥ v0.28.0 原生视频放大）",
                 "zimage": "ModelSamplingAuraFlow（Z-Image Turbo 必需）",
             },
             "unverified": True,
@@ -1013,7 +1013,7 @@ def create_app(config: Config | None = None, ctx: AppContext | None = None) -> F
                     height=int(p.get("height") or 1024),
                     seed=int(p.get("seed") or 0),
                 )
-            elif engine == "sdxl":
+            elif engine == "sdxl":  # 旧版兼容（v4.3.0 起默认模板不再推荐 SDXL）
                 wf = build_sdxl_txt2img(
                     checkpoint=str(p.get("checkpoint") or "sd_xl_base_1.0.safetensors"),
                     prompt=str(p.get("prompt") or ""),
@@ -1026,8 +1026,32 @@ def create_app(config: Config | None = None, ctx: AppContext | None = None) -> F
                     sampler=str(p.get("sampler") or "dpmpp_2m"),
                     scheduler=str(p.get("scheduler") or "karras"),
                 )
+            elif engine == "qwen_image_edit_2511":
+                wf = build_qwen_image_edit_2511(
+                    unet_gguf=str(p.get("unet") or p.get("unet_gguf") or "qwen-image-edit-2511-Q4_K_M.gguf"),
+                    clip=str(p.get("clip") or "qwen_2.5_vl_7b_fp8_scaled.safetensors"),
+                    vae=str(p.get("vae") or "qwen_image_vae.safetensors"),
+                    image_name=str(p.get("image") or p.get("image_name") or "input.png"),
+                    prompt=str(p.get("prompt") or ""),
+                    negative=str(p.get("negative") or ""),
+                    seed=int(p.get("seed") or 0),
+                    steps=p.get("steps"),
+                    cfg=p.get("cfg"),
+                    extra_images=p.get("extra_images") if isinstance(p.get("extra_images"), list) else None,
+                )
+            elif engine == "seedvr2_3b":
+                wf = build_seedvr2_upscale(
+                    video_file=str(p.get("video") or p.get("video_file") or "input.mp4"),
+                    unet=str(p.get("unet") or "seedvr2_3b_int8_convrot.safetensors"),
+                    vae=str(p.get("vae") or "seedvr2_ema_vae_fp16.safetensors"),
+                    seed=int(p.get("seed") or 0),
+                    scale_multiplier=int(p.get("scale_multiplier") or 2),
+                    chunking_mode=str(p.get("chunking_mode") or "auto"),
+                    frames_per_chunk=p.get("frames_per_chunk"),
+                    color_correction_method=p.get("color_correction_method"),
+                )
             else:
-                raise HTTPException(400, "engine 只能是 flux2_gguf / zimage_turbo / sdxl")
+                raise HTTPException(400, "engine 只能是 flux2_gguf / zimage_turbo / sdxl（兼容） / qwen_image_edit_2511 / seedvr2_3b")
         except HTTPException:
             raise
         except Exception as exc:
@@ -1038,6 +1062,36 @@ def create_app(config: Config | None = None, ctx: AppContext | None = None) -> F
             "nodes": sorted({n["class_type"] for n in wf.values()}),
             "unverified": "工作流结构按官方节点名/参数名构造，未在真实 ComfyUI 执行；等本机实测",
         }
+
+    # ---------------- v4.3.0：提示词卡片（只读） / 新模型预设总览 ----------------
+    @app.get("/api/v2/prompt-cards")
+    async def v43_prompt_cards(cat: str = "", q: str = ""):
+        try:
+            items = prompt_cards.list_cards(cat or None, q or None)
+        except KeyError as exc:
+            raise HTTPException(400, str(exc))
+        return {
+            "ok": True,
+            "summary": prompt_cards.summary(),
+            "items": items,
+            "filtered": len(items),
+            "readonly": True,
+            "unverified": False,
+        }
+
+    @app.get("/api/v2/prompt-cards/{card_id}")
+    async def v43_prompt_card_detail(card_id: str):
+        try:
+            card = prompt_cards.get_card(card_id)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc))
+        return {"ok": True, "card": card, "readonly": True}
+
+    @app.get("/api/v2/v43/presets")
+    async def v43_presets_overview():
+        data = v43_presets.overview()
+        data["prompt_cards"] = prompt_cards.summary()
+        return data
 
     # ---------------- 配音 / 配乐 ----------------
     @app.get("/api/v2/audio/backends")

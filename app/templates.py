@@ -9,6 +9,9 @@
   https://docs.comfy.org/tutorials/flux/flux-2-klein
 - FLUX.2 [klein] 9B / FLUX 3 Image Klein：非商用许可 / 显存需求高，8GB 不推荐。
 - SDXL Base 1.0：CreativeML OpenRAIL++-M，~6.9GB fp16，8GB 甜点 ~1MP。
+  **v4.3.0 起不再作为默认推荐**（宝宝本机已删除 SDXL 腾出 11.25GB）：默认模板与推荐列表全部改走
+  FLUX.2/3 Klein；`MODEL_FACTS["sdxl_base"]` / `animagine_xl_4` / `sdxl_checkpoint` 保留作旧配置兼容，
+  读取旧配置不报错，但不再出现在默认模板与推荐清单。
 - RealESRGAN_x4plus.pth：BSD-3-Clause（可商用，默认放大模型）。
 - 4x-UltraSharp：CC BY-NC-SA 4.0（非商用！不设为默认）。
 """
@@ -35,26 +38,32 @@ MODEL_FACTS: dict[str, dict[str, Any]] = {
         "vram_8gb_level": "recommended",
     },
     "sdxl_base": {
-        "label": "SDXL Base 1.0",
+        "label": "SDXL Base 1.0（旧版兼容，非默认推荐）",
         "engine": "sdxl",
         "files": {"checkpoint": "sd_xl_base_1.0.safetensors"},
         "folders": {"checkpoint": "checkpoints"},
         "size": "约 6.9GB（fp16 .safetensors）",
         "source": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0",
         "license": "CreativeML OpenRAIL++-M",
-        "vram_8gb": "适合（约 1MP 分辨率：1024×1024 / 832×1216 等，batch=1，不开 Refiner）",
+        "vram_8gb": "旧版兼容：约 1MP 分辨率（1024×1024 / 832×1216 等，batch=1，不开 Refiner）",
         "vram_8gb_level": "recommended",
+        "legacy_compat": True,
+        "recommended": False,
+        "note": "v4.3.0 起不再作为默认模板/推荐模型；仅为旧配置与旧工作流保留兼容读取",
     },
     "animagine_xl_4": {
-        "label": "Animagine XL 4.0（SDXL 二次元底模，可选）",
+        "label": "Animagine XL 4.0（旧 SDXL 二次元底模，兼容保留）",
         "engine": "sdxl",
         "files": {"checkpoint": "animagine-xl-4.0.safetensors"},
         "folders": {"checkpoint": "checkpoints"},
         "size": "约 6.9GB",
         "source": "https://huggingface.co/cagliostrolab/animagine-xl-4.0",
         "license": "Fair AI Public License 1.0-SD（以其模型卡为准）",
-        "vram_8gb": "适合（SDXL 同规格）",
+        "vram_8gb": "旧版兼容（SDXL 同规格）",
         "vram_8gb_level": "recommended",
+        "legacy_compat": True,
+        "recommended": False,
+        "note": "v4.3.0 起不再作为默认推荐",
     },
     "realesrgan_x4plus": {
         "label": "RealESRGAN x4plus（4 倍放大）",
@@ -122,7 +131,7 @@ TEMPLATES: list[dict[str, Any]] = [
         "desc": "用 FLUX.2 [klein] 4B 蒸馏版 4 步快速出写实人像，8GB 显存用 FP8 量化本 + 低于 1.5MP 分辨率。",
         "engine": "flux2_klein",
         "model_key": "flux2_klein_4b",
-        "fallback_model_keys": ["sdxl_base"],
+        "fallback_model_keys": [],
         "loras": [],
         "recommended_loras": [
             {"name": "人像细节增强 LoRA（可选，需与本模板底模同架构）", "strength": 0.6, "note": "不装也能用；装错底模会报形状不匹配"}
@@ -145,24 +154,25 @@ TEMPLATES: list[dict[str, Any]] = [
         "name": "二次元",
         "icon": "🌸",
         "tagline": "干净线稿 · 鲜明色彩 · 日系插画",
-        "desc": "SDXL 架构二次元底模（Animagine XL 4.0 或你已有的任意 SDXL 二次元模型），dpmpp_2m + karras，28 步 CFG 5.5，8GB 甜点分辨率。",
-        "engine": "sdxl",
-        "model_key": "animagine_xl_4",
-        "fallback_model_keys": ["sdxl_base"],
+        "desc": "FLUX.2 [klein] 4B 4 步出二次元插画（8GB 用 FP8 量化本 + 低于 1.5MP 分辨率）；换上 FLUX.3 Klein（flux3）模型时默认 16 步（占位，待本机实测）。",
+        "engine": "flux2_klein",
+        "model_key": "flux2_klein_4b",
+        "fallback_model_keys": [],
         "loras": [],
         "recommended_loras": [
-            {"name": "你已装的动漫风格 LoRA（可选，SDXL 底模）", "strength": 0.7, "note": "在生成页「模型设置」里选已装的 LoRA"}
+            {"name": "动漫风格 LoRA（可选，需与 FLUX.2/3 Klein 同架构）", "strength": 0.7, "note": "在生成页「模型设置」里选已装的 LoRA"}
         ],
-        "steps": 28,
-        "cfg": 5.5,
-        "sampler": "dpmpp_2m",
-        "scheduler": "karras",
-        "aspects": ASPECTS_SDXL,
+        "steps": 4,
+        "flux3_default_steps": 16,
+        "cfg": 1.0,
+        "sampler": "euler",
+        "scheduler": "simple",
+        "aspects": ASPECTS_COMMON,
         "default_aspect": "2:3",
-        "quality_tags": "masterpiece, best quality, highly detailed, anime style, clean lineart, vibrant colors, beautiful lighting",
-        "negative": NEGATIVE_SDXL + ", 3d, realistic, photo",
+        "quality_tags": "clean anime illustration, crisp lineart, vibrant colors, delicate shading, soft natural lighting, detailed background, high quality",
+        "negative": "",
         "recommend_upscale": False,
-        "notes": "如果底模是 SDXL Lightning/Turbo 类（4–8 步蒸馏），模板会自动降到 8 步、CFG 1.5。",
+        "notes": "v4.3.0 起改用 FLUX.2/3 Klein 底模，不再依赖 SDXL；旧 SDXL 模型文件仅作兼容保留，不再是默认推荐。",
     },
     {
         "id": "ecommerce",
@@ -172,7 +182,7 @@ TEMPLATES: list[dict[str, Any]] = [
         "desc": "FLUX.2 [klein] 4B 4 步出图，1:1 主图 1024×1024；出图后可一键 4 倍放大修复（RealESRGAN，可商用）。",
         "engine": "flux2_klein",
         "model_key": "flux2_klein_4b",
-        "fallback_model_keys": ["sdxl_base"],
+        "fallback_model_keys": [],
         "loras": [],
         "recommended_loras": [],
         "steps": 4,
@@ -192,24 +202,25 @@ TEMPLATES: list[dict[str, Any]] = [
         "name": "国风",
         "icon": "🏮",
         "tagline": "水墨意境 · 工笔细节 · 东方审美",
-        "desc": "SDXL 底模 + dpmpp_2m karras 30 步 CFG 5.0，可叠加你已装的国风/水墨 LoRA（可选）。",
-        "engine": "sdxl",
-        "model_key": "sdxl_base",
-        "fallback_model_keys": ["animagine_xl_4"],
+        "desc": "FLUX.2 [klein] 4B 4 步出国风画面（水墨 / 工笔 / 汉服元素），可叠加你已装的国风 LoRA（可选）；flux3 模型默认 16 步（占位，待本机实测）。",
+        "engine": "flux2_klein",
+        "model_key": "flux2_klein_4b",
+        "fallback_model_keys": [],
         "loras": [],
         "recommended_loras": [
-            {"name": "国风/水墨/汉服 LoRA（可选，SDXL 底模）", "strength": 0.75, "note": "在生成页选已安装的 LoRA"}
+            {"name": "国风/水墨/汉服 LoRA（可选，需与 FLUX.2/3 Klein 同架构）", "strength": 0.75, "note": "在生成页选已安装的 LoRA"}
         ],
-        "steps": 30,
-        "cfg": 5.0,
-        "sampler": "dpmpp_2m",
-        "scheduler": "karras",
-        "aspects": ASPECTS_SDXL,
+        "steps": 4,
+        "flux3_default_steps": 16,
+        "cfg": 1.0,
+        "sampler": "euler",
+        "scheduler": "simple",
+        "aspects": ASPECTS_COMMON,
         "default_aspect": "2:3",
-        "quality_tags": "chinese traditional art style, guofeng, ink wash painting elements, elegant composition, intricate details, hanfu, oriental aesthetics, soft diffused light",
-        "negative": NEGATIVE_SDXL,
+        "quality_tags": "chinese traditional art style, guofeng, ink wash painting elements, elegant composition, hanfu, oriental aesthetics, soft diffused light, intricate details",
+        "negative": "",
         "recommend_upscale": False,
-        "notes": "没有国风 LoRA 时用 SDXL Base 也能出；加上 SDXL 国风 LoRA 效果更好。",
+        "notes": "v4.3.0 起改用 FLUX.2/3 Klein 底模，不再依赖 SDXL；没有国风 LoRA 也能出。",
     },
     {
         "id": "cinematic",
@@ -219,7 +230,7 @@ TEMPLATES: list[dict[str, Any]] = [
         "desc": "FLUX.2 [klein] 4B 4 步，16:9 宽银幕 1344×768，强调镜头语言与调色。",
         "engine": "flux2_klein",
         "model_key": "flux2_klein_4b",
-        "fallback_model_keys": ["sdxl_base"],
+        "fallback_model_keys": [],
         "loras": [],
         "recommended_loras": [],
         "steps": 4,
@@ -238,7 +249,13 @@ TEMPLATES: list[dict[str, Any]] = [
 
 TEMPLATES_BY_ID = {t["id"]: t for t in TEMPLATES}
 
-# 蒸馏 SDXL（4–8 步）特征词，用于自动调参
+# v4.3.0：默认预设里的步数仍是占位值（flux3 16 步等尚未经真机成组对照定版），
+# 统一挂 unverified_preset 标记，绝不当作实测结论展示。
+for _t in TEMPLATES:
+    _t["preset_status"] = "unverified_preset"
+    _t["preset_note"] = "待本机实测：flux3 默认步数（16 步）等仍为占位值，等真机对照数据回来再定版。"
+
+# 蒸馏 SDXL（4–8 步）特征词，用于自动调参（仅旧 SDXL 兼容路径使用）
 _DISTILLED_HINTS = ("lightning", "turbo", "hyper", "lcm", "distill", "flash", "schnell")
 
 
@@ -273,11 +290,11 @@ def auto_tune_for_checkpoint(checkpoint_name: str, params: dict) -> dict:
     return out
 
 
-FLUX3_KLEIN_DEFAULT_STEPS = 16
+FLUX3_KLEIN_DEFAULT_STEPS = 16  # unverified_preset：占位值，待本机实测后定版
 
 
 def default_steps_for_family(template: dict, family: str | None = None) -> int:
-    """按 Klein 家族给推荐默认步数：flux3 → 16，flux2/其他 → 模板原值（4）。"""
+    """按 Klein 家族给推荐默认步数：flux3 → 16（占位 unverified_preset），flux2/其他 → 模板原值（4）。"""
     if str(family or "").lower() == "flux3":
         return int(template.get("flux3_default_steps", FLUX3_KLEIN_DEFAULT_STEPS))
     return int(template["steps"])

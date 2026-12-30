@@ -281,12 +281,12 @@ async def test_job_blocks_sdxl_lora_on_flux_and_accepts_matching(cfg, tmp_path):
     nodes = [n for n in wf.values() if n["class_type"] == "LoraLoaderModelOnly"]
     assert [n["inputs"]["lora_name"] for n in nodes] == ["klein_style.safetensors", "klein_b.safetensors"]
     assert job2.params["loras"][0]["name"] == "klein_style.safetensors"
-    # 旧单 lora 字段仍兼容（anime=SDXL + SDXL lora）
-    job3 = jm.submit_image({"template_id": "anime", "prompt": "1girl", "lora": "sdxl_style.safetensors", "lora_strength": 0.6, "seed": 3})
+    # 旧单 lora 字段仍兼容（v4.3.0：anime 已改用 FLUX.2/3 Klein，配 klein LoRA 走 LoraLoaderModelOnly）
+    job3 = jm.submit_image({"template_id": "anime", "prompt": "1girl", "lora": "klein_style.safetensors", "lora_strength": 0.6, "seed": 3})
     await wait_job(jm, job3)
     assert job3.status == "done", job3.error
     wf3 = comfy.client.submitted[1]
-    assert any(n["class_type"] == "LoraLoader" and n["inputs"]["lora_name"] == "sdxl_style.safetensors" for n in wf3.values())
+    assert any(n["class_type"] == "LoraLoaderModelOnly" and n["inputs"]["lora_name"] == "klein_style.safetensors" for n in wf3.values())
 
 
 def test_lora_api_endpoints(cfg, tmp_path):
@@ -312,6 +312,6 @@ def test_lora_api_endpoints(cfg, tmp_path):
     r = client.post("/api/v2/loras/validate-stack", json={"loras": [{"name": "ink_style_xl.safetensors", "strength": 0.8}], "template_id": "realistic"})
     assert r.status_code == 200 and r.json()["ok"] is False and r.json()["engine"] == "flux2_klein"
     r = client.post("/api/v2/loras/validate-stack", json={"loras": [{"name": "ink_style_xl.safetensors", "strength": 0.8}], "template_id": "anime"})
-    assert r.status_code == 200 and r.json()["ok"] is True
+    assert r.status_code == 200 and r.json()["ok"] is False and r.json()["engine"] == "flux2_klein"
     assert client.post("/api/v2/loras/validate-stack", json={"loras": [], "engine": "nope"}).status_code == 400
     assert client.post("/api/v2/loras/rescan").status_code == 200

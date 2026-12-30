@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "低显存 AI 工作台"
-VERSION = "4.2.0"
+VERSION = "4.3.0"
 
 SECRET_KEYS = ("civitai_api_key", "hf_token")
 
@@ -175,7 +175,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "loudnorm": True,
         "qwen": {
             "python": "",  # 装了 qwen-tts 的那个 python.exe
-            "model": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
+            "model": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
             "mode": "",  # custom / design / clone（空=按模型名判断）
             "speaker": "Vivian",
             "instruct": "",
@@ -184,7 +184,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "x_vector_only": False,
             "device": "cuda:0",
             "dtype": "bfloat16",
-            "attn": "flash_attention_2",
+            "attn": "sdpa",  # v4.3.0：Windows 免编译 flash-attn，固定 sdpa
         },
         "kokoro": {
             "python": "",

@@ -184,7 +184,7 @@ class ComfyFacade:
             "gguf": "UnetLoaderGGUF",
             "sam3": "SAM3_Detect",
             "frame_interpolation": "FrameInterpolate",
-            "seedvr2": "Pre-Process SeedVR2 Input",
+            "seedvr2": "SeedVR2Preprocess",  # 显示名 Pre-Process SeedVR2 Input（ComfyUI v0.28+ 原生节点）
             "zimage": "ModelSamplingAuraFlow",
         }
         for key, node in checks.items():
@@ -815,7 +815,7 @@ class JobManager:
             raise JobError(f"SDXL 不支持的模式：{mode}")
         if engine == "flux2_klein":
             if mode == "txt2img":
-                return build_flux2_txt2img(unet=model_info["unet"], clip=model_info["clip"], vae=model_info["vae"], prompt=prompt, width=cur["width"], height=cur["height"], seed=seed, steps=cur["steps"], cfg=cur["cfg"], filename_prefix=filename_prefix, loras=loras)
+                return build_flux2_txt2img(unet=model_info["unet"], clip=model_info["clip"], vae=model_info["vae"], prompt=prompt, width=cur["width"], height=cur["height"], seed=seed, steps=cur["steps"], cfg=cur["cfg"], filename_prefix=filename_prefix, loras=loras, tiled_vae=bool(cur.get("tiled_vae")))
             if mode == "img2img":
                 return build_flux2_img2img(unet=model_info["unet"], clip=model_info["clip"], vae=model_info["vae"], image_name=image_name, prompt=prompt, seed=seed, steps=cur["steps"], cfg=cur["cfg"], denoise=float(cur.get("denoise", 0.65)), filename_prefix=filename_prefix, loras=loras)
             raise JobError(f"FLUX.2 klein 不支持的模式：{mode}")

@@ -63,9 +63,9 @@ def data_url(png: bytes) -> str:
 # ============================================================
 # 1) 版本与运镜 preset schema
 # ============================================================
-def test_version_is_4_2_0():
-    assert __version__ == "4.2.0" and VERSION == "4.2.0"
-    assert "v4.2.0" in HTML
+def test_version_is_4_3_0():
+    assert __version__ == "4.3.0" and VERSION == "4.3.0"
+    assert "v4.3.0" in HTML
 
 
 def test_camera_presets_schema_and_ids():

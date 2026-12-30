@@ -1,9 +1,19 @@
-# 低显存 AI 工作台（LowVRAM AI Studio）v4.2.0
+# 低显存 AI 工作台（LowVRAM AI Studio）v4.3.0
 
 > 面向 8GB 显存笔记本（RTX 5070 Laptop 8GB / Blackwell sm_120）的「本地 AI 生图生视频统一工作台」。
 > 全程中文、说人话：**选风格 → 写提示词 → 选画幅 → 出图/出视频/成片 → 配音配乐 → 后处理**，不用碰任何节点。
 > 桌面只多一个快捷方式「低显存AI工作台」，ComfyUI 和 WanGP 在后台各自独立运行，**不占 C 盘、不删旧文件**。
+> v4.3.0 骨架（本地开发版，未推送 / 未打 tag）：彻底移除 SDXL 默认引用、内置 32 张全链路提示词卡片、接入 Qwen-Image-Edit-2511 改图 / SeedVR2 3B 原生放大 / RIFE v4.26 补帧 / Qwen3-TTS 1.7B-CustomVoice 严格串行；所有未真机验证数值一律标注 `pending_real_device_test` / `unverified_preset`（待本机实测）。
 > v4.2.0 新增 **⚡ 一键模板**：**首帧抄运镜**（8 张运镜卡 → `minimax_h3_fasth3_omni` Ref2VA 一键出片）与 **漫剧分镜**（4 张 9:16 竖屏卡片 → 现有 `storyboard.py` 工程一键展开）。
+
+## 🆕 v4.3.0 骨架（本地未发布）
+
+- **SDXL 默认引用清零**：二次元 / 国风模板改用 FLUX.2/3 Klein；默认模板与模型中心推荐清单不再出现 SDXL（`MODEL_FACTS["sdxl_base"]` / `sdxl_checkpoint` 保留旧配置兼容读取）。
+- **32 张全链路提示词卡片**：`app/prompt_cards.py`（生图 8 / 运镜 10 / 漫剧 7 / 声音 5 / 秘籍 2，原文来自 `ai-prompt-deck`）；只读 API `GET /api/v2/prompt-cards`、`GET /api/v2/prompt-cards/{id}`；前端「⚡ 一键模板」页新增卡片区，支持一键填入生图/生视频/成片剧本/配音语气/BGM 提示词框。
+- **Qwen-Image-Edit-2511 改图模板**：`build_qwen_image_edit_2511`（UnetLoaderGGUF → ModelSamplingAuraFlow shift=3.1 → CFGNorm=1；CLIPLoader type=qwen_image；ImageScaleToTotalPixels lanczos 1MP；正/负 TextEncodeQwenImageEditPlus 都过 FluxKontextMultiReferenceLatentMethod index_timestep_zero；原版 20–40 步 / CFG 3~4 / euler+simple，默认 28 步标 `pending_real_device_test`）。
+- **SeedVR2 3B 原生放大 + RIFE v4.26**：`build_seedvr2_upscale`（1 步 / CFG=1、tiled 512/128、Split auto、手动帧数 4n+1 校验、`color_correction_method` 强制默认 `lab`、不得 `none`）；`RIFE_V4_26` 带 SHA-256 校验参考常量。
+- **Qwen3-TTS 1.7B-CustomVoice / Kokoro v1.1-zh 严格串行**：默认 `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice`，固定 `bfloat16 + sdpa`（免编译 flash-attn）、5 位原生中文音色（Vivian/Serena/Uncle_Fu/Dylan/Eric），只有 1.7B 支持 instruct；24kHz 单声道混音统一升 48kHz + `loudnorm -16 LUFS`，走现有 `GpuMutex(audio)` 与生图/生视频严格串行。
+- **待真机填报占位**：flux3 默认步数、FastH3-Omni 8 vs 16 步、BUNNY/Combat LoRA 权重统一标 `unverified_preset` / 待本机实测，未写任何猜测实测值。
 > v4.1.0 已按 Windows RTX 5070 8GB 真机实测结果修复 8 项问题（安装器配置深度合并/备份、Python 严格校验、`flux3` CLIPLoader、FastH3 Omni `image_refs`、`video.profile`、纯英文缓存路径、WanGP 版本探测、错误日志 40 行 traceback）。
 
 **状态说明**：本仓库在无 Windows / 无 GPU 的云端沙盒中开发，后端核心逻辑用 pytest（Mock ComfyUI HTTP/WS、真实子进程假 WanGP CLI、**真实 ffmpeg 9.0 音视频合成 / 视频后处理 / loudnorm** 等）实测通过；**所有涉及本机 Windows / GPU / ComfyUI / WanGP / 真实音频模型权重的运行路径均未实测，界面与文档统一标注「未验证，等本机实测」**。

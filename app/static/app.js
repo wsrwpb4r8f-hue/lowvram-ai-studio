@@ -51,6 +51,12 @@
     ocCameraSel: "",
     ocComicSel: "",
     ocLastProjectId: "",
+    // ---- v4.3 ----
+    pcCards: [],
+    pcSummary: null,
+    pcCat: "",
+    pcQuery: "",
+    pcLoaded: false,
   };
 
   const MEDIA = (p) => "/api/v2/media/file?path=" + encodeURIComponent(p || "");
@@ -1088,7 +1094,7 @@
     { group: "comfyui", key: "port", label: "ComfyUI 端口" },
     { group: "wangp", key: "path", label: "WanGP 文件夹（含 wgp.py）" },
     { group: "wangp", key: "python", label: "WanGP Python（留空自动探测）" },
-    { group: "comfyui", sub: "model_files", key: "sdxl_checkpoint", label: "SDXL checkpoint 文件名（留空用模板默认）" },
+    { group: "comfyui", sub: "model_files", key: "sdxl_checkpoint", label: "SDXL checkpoint 文件名（旧版兼容，非默认推荐；留空即可）" },
     { group: "comfyui", sub: "model_files", key: "flux_klein_unet", label: "FLUX.2 klein unet 文件名" },
     { group: "comfyui", sub: "model_files", key: "flux_klein_clip", label: "FLUX.2 klein 文本编码器文件名" },
     { group: "comfyui", sub: "model_files", key: "upscale_model", label: "放大模型文件名" },
@@ -1195,7 +1201,7 @@
   $("#btnRevRefresh") && $("#btnRevRefresh").addEventListener("click", loadReverseBackends);
 
   // ================= v2.0：LoRA 视觉卡片库 =================
-  const ARCH_CLASS = { sdxl: "recommended", flux2_klein: "recommended", flux1: "caution", zimage: "caution", sd15: "caution", unknown: "caution" };
+  const ARCH_CLASS = { sdxl: "caution", flux2_klein: "recommended", flux1: "caution", zimage: "caution", sd15: "caution", unknown: "caution" };
   async function scanLoras(force) {
     try {
       const r = force
@@ -1585,6 +1591,7 @@
       }
       if (!state.ocComicSel && state.ocComicPresets.length) state.ocComicSel = state.ocComicPresets[0].id;
       renderOcComicCards();
+      if (!state.pcLoaded) loadPromptCards();
     } catch (e) { toast("读取一键模板失败：" + e.message, false); }
   }
   async function ocCameraBuildOrLaunch(launch) {
@@ -1678,6 +1685,70 @@
   $("#btnOcCameraLaunch") && $("#btnOcCameraLaunch").addEventListener("click", () => ocCameraBuildOrLaunch(true));
   $("#btnOcComicBuild") && $("#btnOcComicBuild").addEventListener("click", () => ocComicBuild(!!($("#ocComicStart") && $("#ocComicStart").checked)));
   $("#btnOcComicOpen") && $("#btnOcComicOpen").addEventListener("click", () => openOcComicProject(false));
+
+  // ================= v4.3.0：32 张全链路提示词卡片（只读 + 一键填入） =================
+  function renderPcCatTabs() {
+    const box = $("#pcCatTabs");
+    if (!box) return;
+    const cats = (state.pcSummary && state.pcSummary.categories) || [];
+    const all = [{ id: "", label: "全部", count: (state.pcCards || []).length }].concat(cats);
+    box.innerHTML = all.map((c) =>
+      '<button class="btn small ' + (state.pcCat === c.id ? "primary" : "ghost") + '" data-pc-cat="' + esc(c.id) + '">' + esc(c.label) + " " + esc(c.count) + '</button>'
+    ).join("");
+    $$("[data-pc-cat]", box).forEach((b) => b.addEventListener("click", () => { state.pcCat = b.dataset.pcCat; renderPromptCards(); }));
+  }
+  function pcFilteredCards() {
+    const q = (state.pcQuery || "").trim().toLowerCase();
+    return (state.pcCards || []).filter((c) => {
+      if (state.pcCat && c.cat !== state.pcCat) return false;
+      if (!q) return true;
+      return (c.id + " " + c.title + " " + c.param + " " + c.prompt + " " + (c.note || "")).toLowerCase().includes(q);
+    });
+  }
+  function renderPromptCards() {
+    const grid = $("#pcGrid");
+    if (!grid) return;
+    renderPcCatTabs();
+    const items = pcFilteredCards();
+    const count = $("#pcCount");
+    if (count) count.textContent = "共 " + (state.pcCards || []).length + " 张 · 当前显示 " + items.length + " 张（只读）";
+    grid.innerHTML = items.map((c) =>
+      '<div class="style-card" data-pc-id="' + esc(c.id) + '">' +
+      '<div class="nm">' + esc(c.title) + ' <span class="small-text">[' + esc(c.cat_label) + ']</span></div>' +
+      '<div class="tag">' + esc(c.param) + '</div>' +
+      '<div class="tag" style="white-space:pre-wrap">' + esc(c.prompt) + '</div>' +
+      '<div class="tag">' + esc(c.note || "") + '</div>' +
+      '<div class="row wrap"><button class="btn small primary" data-pc-fill="' + esc(c.id) + '">➡️ ' + esc(c.fill_target_label || "填入提示词框") + '</button>' +
+      '<button class="btn small ghost" data-pc-copy="' + esc(c.id) + '">📋 复制</button></div>' +
+      '</div>'
+    ).join("") || '<div class="hint">没有匹配的卡片</div>';
+    $$("[data-pc-fill]", grid).forEach((b) => b.addEventListener("click", () => fillPromptCard(b.dataset.pcFill)));
+    $$("[data-pc-copy]", grid).forEach((b) => b.addEventListener("click", async () => {
+      const c = (state.pcCards || []).find((x) => x.id === b.dataset.pcCopy);
+      if (!c) return;
+      try { await navigator.clipboard.writeText(c.prompt); toast("已复制提示词：" + c.title); } catch (e) { toast("复制失败，请手动选中复制", false); }
+    }));
+  }
+  async function loadPromptCards() {
+    try {
+      const r = await api("/api/v2/prompt-cards");
+      state.pcCards = r.items || [];
+      state.pcSummary = r.summary || null;
+      state.pcLoaded = true;
+      renderPromptCards();
+    } catch (e) { toast("读取提示词卡片失败：" + e.message, false); }
+  }
+  function fillPromptCard(cardId) {
+    const c = (state.pcCards || []).find((x) => x.id === cardId);
+    if (!c) return;
+    const el = $("#" + c.fill_target);
+    if (!el) return toast("找不到目标提示词框：" + c.fill_target, false);
+    if (c.fill_tab) switchTab(c.fill_tab);
+    el.value = c.prompt;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    toast("已填入：" + (c.fill_target_label || c.fill_target));
+  }
+  $("#pcQuery") && $("#pcQuery").addEventListener("input", () => { state.pcQuery = $("#pcQuery").value; renderPromptCards(); });
 
   // ================= v2.0：AgentDeck 桥接设置 =================
   async function loadBridgeConfig() {

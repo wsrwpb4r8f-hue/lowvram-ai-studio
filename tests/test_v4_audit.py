@@ -566,4 +566,4 @@ def test_media_path_endpoints_reject_outside_paths(cfg, tmp_path):
 # ============================================================
 def test_diagnostic_bundle_clean_checks(cfg):
     bundle = doctor.build_diagnostic_bundle(cfg, [{"id": "python", "name": "Python", "status": "ok", "detail": "3.12", "suggestion": ""}])
-    assert bundle["secrets_included"] is False and bundle["app_version"] == "4.2.0"
+    assert bundle["secrets_included"] is False and bundle["app_version"] == "4.3.0"
