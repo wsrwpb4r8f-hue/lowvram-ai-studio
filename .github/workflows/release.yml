@@ -1,0 +1,111 @@
+name: Release
+
+# 打 tag（v3.0.0）或手动触发 → 跑测试 → 打包 → 生成 SHA256SUMS.txt → 建 GitHub Release。
+# 可选的 Windows PyInstaller 免环境构建只在手动触发并勾选 build_windows 时跑（未在 Windows runner 验证）。
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      build_windows:
+        description: "同时构建 Windows PyInstaller onedir 包（未验证，需人工核对）"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  id-token: write # 供 actions/attest-build-provenance 使用（可选步骤）
+  attestations: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-wqy-zenhei
+      - run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - run: node --check app/static/app.js
+      - run: python scripts/package_release.py --verify-only
+      - run: python -m pytest -q
+
+  package:
+    needs: [test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python scripts/package_release.py --out release-assets
+      - name: 校验 zip 与 SHA256SUMS 对应
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum -c SHA256SUMS.txt
+          ls -l
+      - name: 可选：GitHub 构建来源证明（attestation）
+        continue-on-error: true
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "release-assets/*.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets/*
+          retention-days: 14
+
+  windows-package:
+    needs: [test]
+    if: github.event_name == 'workflow_dispatch' && inputs.build_windows
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install -r requirements.txt pyinstaller
+      - name: PyInstaller onedir 构建（未验证，等实际跑通一次）
+        run: python -m PyInstaller --noconfirm packaging/lowvram_studio.spec
+      - name: 打包结果
+        run: |
+          Compress-Archive -Path dist/低显存AI工作台/* -DestinationPath release-windows.zip -Force
+          Get-FileHash release-windows.zip -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-onedir
+          path: release-windows.zip
+          retention-days: 14
+
+  publish:
+    needs: [test, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets
+      - name: 建 Release（资产 + SHA256SUMS.txt 一起上传）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" >/dev/null 2>&1 && gh release upload "$TAG" release-assets/* --clobber || \
+            gh release create "$TAG" release-assets/* \
+              --title "低显存 AI 工作台 $TAG" \
+              --notes "见 README.md / REPORT.md / RESEARCH_V3.md。所有未在真实 Windows + RTX 5070 8GB 上跑通的路径均标注「未验证，等本机实测」。压缩包校验：sha256sum -c SHA256SUMS.txt"
