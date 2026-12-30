@@ -246,6 +246,27 @@ def build_upscale(*, image_name: str, upscale_model: str, filename_prefix: str =
 
 
 # ============================ FLUX.2 [klein] ============================
+# v4.1.0：ComfyUI 的 CLIPLoader.type 要跟着模型家族走，而不是写死 flux2。
+# 真机实测（RTX 5070 8GB，41 秒出图）：flux3-image-klein-int8-convrot + qwen3vl_4b_int8_convrot
+# 必须用 type="flux3"；老的 FLUX.2 klein 4B（flux-2-klein-4b + qwen_3_4b）继续用 type="flux2"。
+FLUX3_CLIP_TOKENS = ("flux3", "flux-3", "flux_3", "qwen3vl", "qwen3-vl", "qwen3_vl")
+FLUX3_KLEIN_DEFAULT_STEPS = 16
+FLUX2_KLEIN_DEFAULT_STEPS = 4
+
+
+def detect_flux_clip_type(unet: str = "", clip: str = "") -> str:
+    """根据模型/文本编码器文件名判定 CLIPLoader.type：flux3 系返回 "flux3"，否则 "flux2"。"""
+    hay = f"{unet or ''} {clip or ''}".lower()
+    if any(tok in hay for tok in FLUX3_CLIP_TOKENS):
+        return "flux3"
+    return "flux2"
+
+
+def default_klein_steps(unet: str = "", clip: str = "") -> int:
+    """Klein 家族推荐默认步数：flux3 蒸馏模型 16 步，flux2 4B 老模型 4 步（用户仍可手动改）。"""
+    return FLUX3_KLEIN_DEFAULT_STEPS if detect_flux_clip_type(unet, clip) == "flux3" else FLUX2_KLEIN_DEFAULT_STEPS
+
+
 def build_flux2_txt2img(
     *,
     unet: str,
@@ -255,14 +276,17 @@ def build_flux2_txt2img(
     width: int,
     height: int,
     seed: int,
-    steps: int = 4,
+    steps: int | None = None,
     cfg: float = 1.0,
     filename_prefix: str = "LVStudio_flux2",
     loras: list[dict] | None = None,
 ) -> dict:
+    if steps is None:
+        steps = default_klein_steps(unet, clip)
+    clip_type = detect_flux_clip_type(unet, clip)
     p: dict[str, Any] = {
         "1": _node("UNETLoader", unet_name=unet, weight_dtype="default"),
-        "2": _node("CLIPLoader", clip_name=clip, type="flux2", device="default"),
+        "2": _node("CLIPLoader", clip_name=clip, type=clip_type, device="default"),
         "3": _node("VAELoader", vae_name=vae),
         "4": _node("CLIPTextEncode", text=prompt, clip=["2", 0]),
         "5": _node("ConditioningZeroOut", conditioning=["4", 0]),
@@ -301,16 +325,19 @@ def build_flux2_img2img(
     image_name: str,
     prompt: str,
     seed: int,
-    steps: int = 4,
+    steps: int | None = None,
     cfg: float = 1.0,
     denoise: float = 0.65,
     filename_prefix: str = "LVStudio_flux2_i2i",
     loras: list[dict] | None = None,
 ) -> dict:
-    """FLUX.2 klein 图生图（实验性：VAEEncode→KSampler，未验证，等本机实测）。"""
+    """FLUX.2/3 klein 图生图（实验性：VAEEncode→KSampler，未验证，等本机实测）。"""
+    if steps is None:
+        steps = default_klein_steps(unet, clip)
+    clip_type = detect_flux_clip_type(unet, clip)
     p: dict[str, Any] = {
         "1": _node("UNETLoader", unet_name=unet, weight_dtype="default"),
-        "2": _node("CLIPLoader", clip_name=clip, type="flux2", device="default"),
+        "2": _node("CLIPLoader", clip_name=clip, type=clip_type, device="default"),
         "3": _node("VAELoader", vae_name=vae),
         "4": _node("CLIPTextEncode", text=prompt, clip=["2", 0]),
         "5": _node("ConditioningZeroOut", conditioning=["4", 0]),
@@ -392,7 +419,7 @@ def build_flux2_gguf_txt2img(
     width: int,
     height: int,
     seed: int,
-    steps: int = 4,
+    steps: int | None = None,
     cfg: float = 1.0,
     filename_prefix: str = "LVStudio_flux2gguf",
     loras: list[dict] | None = None,
@@ -407,13 +434,16 @@ def build_flux2_gguf_txt2img(
     - 采样：euler + simple、CFG 1.0、4 步（klein 蒸馏档），负向 ``ConditioningZeroOut``。
     未验证，等本机实测。
     """
+    if steps is None:
+        steps = default_klein_steps(unet_gguf, clip)
+    clip_type = detect_flux_clip_type(unet_gguf, clip)
     p: dict[str, Any] = {
         "1": _node("UnetLoaderGGUF", unet_name=unet_gguf),
     }
     if clip_gguf:
-        p["2"] = _node("CLIPLoaderGGUF", clip_name=clip, type="flux2")
+        p["2"] = _node("CLIPLoaderGGUF", clip_name=clip, type=clip_type)
     else:
-        p["2"] = _node("CLIPLoader", clip_name=clip, type="flux2", device="default")
+        p["2"] = _node("CLIPLoader", clip_name=clip, type=clip_type, device="default")
     p["3"] = _node("VAELoader", vae_name=vae)
     p["4"] = _node("CLIPTextEncode", text=prompt, clip=["2", 0])
     p["5"] = _node("ConditioningZeroOut", conditioning=["4", 0])

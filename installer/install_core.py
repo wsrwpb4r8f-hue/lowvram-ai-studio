@@ -11,8 +11,10 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -101,37 +103,88 @@ def probe_wangp(extra: list[str] | None = None) -> str | None:
 
 
 def find_python_for(install_dir: str) -> str:
-    """优先 ComfyUI/WanGP 自带 Python（便携版 python_embeded / venv），其次工作台 venv。"""
-    for rel in ("python_embeded/python.exe", "venv/Scripts/python.exe", ".venv/Scripts/python.exe", "venv/bin/python"):
-        p = Path(install_dir or "") / rel
-        if p.exists():
-            return str(p)
+    """优先 ComfyUI/WanGP 自带 Python（便携版 python_embeded / venv / env_venv）。"""
+    base = Path(install_dir or "")
+    cands = [
+        base / "python_embeded" / "python.exe",
+        base / "python_embeded" / "python",
+        base / "venv" / "Scripts" / "python.exe",
+        base / ".venv" / "Scripts" / "python.exe",
+        base / "env_venv" / "Scripts" / "python.exe",
+        base / "venv" / "bin" / "python",
+        base / ".venv" / "bin" / "python",
+        base / "env_venv" / "bin" / "python",
+        # ComfyUI_windows_portable：python_embeded 与 ComfyUI 文件夹同级
+        base.parent / "python_embeded" / "python.exe",
+        base.parent / "python_embeded" / "python",
+    ]
+    for p in cands:
+        try:
+            if p.exists() and p.is_file():
+                return str(p)
+        except OSError:
+            continue
     return ""
 
 
-# ---------------- 环境变量（全部重定向到 E 盘） ----------------
+def _ascii_base_for(work_root: str) -> str:
+    """v4.1.0：缓存/临时目录必须是纯 ASCII（triton knobs.py 用 UTF-8 读 TRITON_CACHE_DIR，
+    中文路径经 GBK 传递会抛 UnicodeDecodeError）。非 ASCII 工作目录派生成
+    ``<盘符>:\\lowvram-studio``（与盘符同盘，不占 C 盘）。"""
+    s = str(work_root)
+    if s.isascii():
+        return s
+    m = re.match(r"^([A-Za-z]:)[\\/]", s)
+    if m:
+        return m.group(1) + "\\lowvram-studio"
+    p = Path(s)
+    parts: list[str] = []
+    for part in p.parts:
+        if part.isascii():
+            parts.append(part)
+        else:
+            break
+    base = Path(*parts) if parts else Path.home() / "lowvram-studio"
+    return str(base)
+
+
+def _ascii_join(base: str, *parts: str) -> str:
+    if re.match(r"^[A-Za-z]:[\\/]", base) or (len(base) >= 2 and base[1] == ":"):
+        return base.rstrip("\\/") + "\\" + "\\".join(parts)
+    return str(Path(base).joinpath(*parts))
+
+
+def ascii_cache_root(work_root: str) -> str:
+    return _ascii_join(_ascii_base_for(work_root), "cache")
+
+
+def ascii_temp_root(work_root: str) -> str:
+    return _ascii_join(_ascii_base_for(work_root), "temp")
+
+
+# ---------------- 环境变量（全部重定向到 E 盘，且缓存/临时目录纯 ASCII） ----------------
 def build_env_map(work_root: str) -> dict[str, str]:
     wr = Path(work_root)
-    cache = wr / "缓存"
-    temp = wr / "临时"
+    cache = ascii_cache_root(work_root)
+    temp = ascii_temp_root(work_root)
     env = {
-        "HF_HOME": str(cache / "huggingface"),
-        "HUGGINGFACE_HUB_CACHE": str(cache / "huggingface" / "hub"),
+        "HF_HOME": _ascii_join(cache, "huggingface"),
+        "HUGGINGFACE_HUB_CACHE": _ascii_join(cache, "huggingface", "hub"),
         "HF_ENDPOINT": HF_MIRROR,
-        "PIP_CACHE_DIR": str(cache / "pip"),
-        "UV_CACHE_DIR": str(cache / "uv"),
+        "PIP_CACHE_DIR": _ascii_join(cache, "pip"),
+        "UV_CACHE_DIR": _ascii_join(cache, "uv"),
         "UV_LINK_MODE": "copy",
-        "TORCH_HOME": str(cache / "torch"),
-        "TORCHINDUCTOR_CACHE_DIR": str(cache / "torchinductor"),
-        "TRITON_CACHE_DIR": str(cache / "triton"),
-        "GRADIO_TEMP_DIR": str(temp / "gradio"),
-        "MPLCONFIGDIR": str(cache / "matplotlib"),
-        "npm_config_cache": str(cache / "npm"),
-        "PYTHONPYCACHEPREFIX": str(cache / "pycache"),
-        "TEMP": str(temp),
-        "TMP": str(temp),
-        "TMPDIR": str(temp),
-        "XDG_CACHE_HOME": str(cache),
+        "TORCH_HOME": _ascii_join(cache, "torch"),
+        "TORCHINDUCTOR_CACHE_DIR": _ascii_join(cache, "torchinductor"),
+        "TRITON_CACHE_DIR": _ascii_join(cache, "triton"),
+        "GRADIO_TEMP_DIR": _ascii_join(temp, "gradio"),
+        "MPLCONFIGDIR": _ascii_join(cache, "matplotlib"),
+        "npm_config_cache": _ascii_join(cache, "npm"),
+        "PYTHONPYCACHEPREFIX": _ascii_join(cache, "pycache"),
+        "TEMP": temp,
+        "TMP": temp,
+        "TMPDIR": temp,
+        "XDG_CACHE_HOME": cache,
         "PIP_INDEX_URL": PIP_INDEX,
         "LOWVRAM_STUDIO_WORK_ROOT": str(wr),
     }
@@ -144,7 +197,7 @@ def check_env_not_on_c(env_map: dict[str, str]) -> list[str]:
 
 def ensure_dirs(work_root: str) -> list[str]:
     wr = Path(work_root)
-    dirs = [wr, wr / "缓存", wr / "临时", wr / "备份", wr / "数据", wr / "日志", wr / "程序"]
+    dirs = [wr, Path(ascii_cache_root(work_root)), Path(ascii_temp_root(work_root)), wr / "备份", wr / "数据", wr / "日志", wr / "程序"]
     made = []
     for d in dirs:
         if not d.exists():
@@ -180,49 +233,161 @@ def backup_file(path: Path, backup_dir: Path) -> str:
     return str(dst)
 
 
+def deep_merge(base: dict, override: dict) -> dict:
+    """深度合并：override（用户已有配置）优先，base（默认配置）只补缺失的键。"""
+    out = copy.deepcopy(base)
+    for k, v in (override or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = deep_merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def _default_config() -> dict:
+    """尽量复用 app.config.DEFAULT_CONFIG（保持全量默认键）；导入失败时用精简内置副本。"""
+    try:
+        root = Path(__file__).resolve().parent.parent
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+        from app.config import DEFAULT_CONFIG  # type: ignore
+
+        return copy.deepcopy(DEFAULT_CONFIG)
+    except Exception:
+        return {
+            "version": 1,
+            "comfyui": {
+                "path": "",
+                "python": "",
+                "url": "http://127.0.0.1:8188",
+                "port": 8188,
+                "auto_start": True,
+                "extra_args": [],
+                "model_files": {
+                    "sdxl_checkpoint": "",
+                    "flux_klein_unet": "flux-2-klein-4b-fp8.safetensors",
+                    "flux_klein_clip": "qwen_3_4b.safetensors",
+                    "flux_klein_vae": "flux2-vae.safetensors",
+                    "upscale_model": "RealESRGAN_x4plus.pth",
+                    "flux_gguf_unet": "flux-2-klein-4b-Q4_K_M.gguf",
+                    "flux_gguf_clip": "qwen_3_4b.safetensors",
+                    "zimage_unet": "z_image_turbo_nvfp4.safetensors",
+                    "zimage_clip": "qwen_3_4b_fp8_mixed.safetensors",
+                    "zimage_vae": "ae.safetensors",
+                },
+            },
+            "wangp": {"path": "", "python": "", "script": "wgp.py", "extra_args": []},
+            "paths": {
+                "output_dir": "",
+                "cache_root": "",
+                "temp_dir": "",
+                "backup_dir": "",
+                "data_dir": "",
+                "models_root": "",
+                "comfy_models_dir": "",
+                "loras_dir": "",
+                "ffmpeg": "",
+                "ffprobe": "",
+            },
+            "network": {"use_hf_mirror": True, "hf_mirror": HF_MIRROR, "pypi_index": PIP_INDEX},
+            "video": {"model_type": "minimax_h3_fl2va_pruned", "profile": "4", "steps": 8, "frames": 124, "resolution": "832x480", "fps": 24, "unverified": True},
+            "gpu": {"profile": "8gb", "vram_gb": 8.0, "required_free_mb": 6500, "release_timeout_s": 25},
+        }
+
+
 def write_config(work_root: str, comfy: str | None, wangp: str | None) -> dict:
+    """写 config.local.json（v4.1.0）。
+
+    铁律：已有 config.local.json 绝不覆盖用户已配置的值！
+    - 先备份：``备份/config.local.json.<时间>.bak`` + 同目录 ``config.local.json.bak``；
+    - 用默认配置做底深度合并（只补缺失的键，如 model_files / video / paths 子项）；
+    - comfyui.path / python、wangp.path / python、paths.models_root、ffmpeg/ffprobe 等已有值原样保留；
+    - 全新安装时 paths.models_root 优先用已探测到的 ``<ComfyUI>/models`` 目录；
+    - 缓存/临时目录默认纯 ASCII（E:\\lowvram-studio\\cache / temp）。
+    """
     wr = Path(work_root)
     cfg_path = wr / "config.local.json"
     backup_dir = wr / "备份"
     backup_file(cfg_path, backup_dir)
-    data: dict = {}
+    existing: dict = {}
     if cfg_path.exists():
         try:
-            data = json.loads(cfg_path.read_text(encoding="utf-8"))
+            bak_same = cfg_path.with_name(cfg_path.name + ".bak")
+            shutil.copy2(cfg_path, bak_same)
         except Exception:
-            data = {}
-    data.setdefault("work_root", str(wr))
+            pass
+        try:
+            loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                existing = loaded
+        except Exception:
+            # 配置损坏：不丢弃，保留 .broken.bak 再以默认配置为底
+            try:
+                broken = cfg_path.with_name(cfg_path.name + ".broken.bak")
+                if not broken.exists():
+                    shutil.copy2(cfg_path, broken)
+            except Exception:
+                pass
+            existing = {}
+    # 默认配置为底，用户已有值全部覆盖在上面（缺失的默认键自动补全）
+    data = deep_merge(_default_config(), existing)
+    if not data.get("work_root"):
+        data["work_root"] = str(wr)
     comfy_cfg = data.setdefault("comfyui", {})
     wangp_cfg = data.setdefault("wangp", {})
     if comfy:
-        comfy_cfg["path"] = comfy
-        py = find_python_for(comfy)
-        if py:
-            comfy_cfg.setdefault("python", py)
+        # 只补空值，绝不覆盖用户已填的路径/Python/模型文件名
+        if not str(comfy_cfg.get("path") or "").strip():
+            comfy_cfg["path"] = comfy
+        if not str(comfy_cfg.get("python") or "").strip():
+            py = find_python_for(comfy)
+            if py:
+                comfy_cfg["python"] = py
     if wangp:
-        wangp_cfg["path"] = wangp
-        py = find_python_for(wangp)
-        if py:
-            wangp_cfg.setdefault("python", py)
+        if not str(wangp_cfg.get("path") or "").strip():
+            wangp_cfg["path"] = wangp
+        if not str(wangp_cfg.get("python") or "").strip():
+            py = find_python_for(wangp)
+            if py:
+                wangp_cfg["python"] = py
     paths = data.setdefault("paths", {})
     drive_root = str(wr.anchor) if wr.anchor else str(wr)
     if is_on_c(drive_root):
         default_out = str(wr / "成品")
     else:
-        default_out = f"{wr.anchor}成品"
-    paths.setdefault("output_dir", default_out)
-    paths.setdefault("cache_root", str(wr / "缓存"))
-    paths.setdefault("temp_dir", str(wr / "临时"))
-    paths.setdefault("backup_dir", str(wr / "备份"))
-    paths.setdefault("data_dir", str(wr / "数据"))
-    paths.setdefault("models_root", f"{wr.anchor}models" if not is_on_c(drive_root) else str(wr / "models"))
+        default_out = f"{wr.anchor}成品" if wr.anchor else str(wr / "成品")
+    if not str(paths.get("output_dir") or "").strip():
+        paths["output_dir"] = default_out
+    if not str(paths.get("cache_root") or "").strip():
+        paths["cache_root"] = ascii_cache_root(work_root)
+    if not str(paths.get("temp_dir") or "").strip():
+        paths["temp_dir"] = ascii_temp_root(work_root)
+    if not str(paths.get("backup_dir") or "").strip():
+        paths["backup_dir"] = str(wr / "备份")
+    if not str(paths.get("data_dir") or "").strip():
+        paths["data_dir"] = str(wr / "数据")
+    if not str(paths.get("models_root") or "").strip():
+        # 全新安装：优先用 ComfyUI 目录下已有的 models 文件夹
+        comfy_models = Path(comfy) / "models" if comfy else None
+        if comfy_models is not None and comfy_models.is_dir():
+            paths["models_root"] = str(comfy_models)
+        else:
+            paths["models_root"] = f"{wr.anchor}models" if (wr.anchor and not is_on_c(drive_root)) else str(wr / "models")
     net = data.setdefault("network", {})
     net.setdefault("use_hf_mirror", True)
     net.setdefault("hf_mirror", HF_MIRROR)
     net.setdefault("pypi_index", PIP_INDEX)
-    wangp_cfg.setdefault("extra_args", ["--attention", "sdpa"])
+    if not wangp_cfg.get("extra_args"):
+        wangp_cfg["extra_args"] = ["--attention", "sdpa"]
     cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    return {"config_path": str(cfg_path), "comfyui": comfy, "wangp": wangp, "output_dir": paths["output_dir"]}
+    return {
+        "config_path": str(cfg_path),
+        "comfyui": comfy_cfg.get("path") or comfy,
+        "wangp": wangp_cfg.get("path") or wangp,
+        "output_dir": paths["output_dir"],
+        "cache_root": paths["cache_root"],
+        "backup": str(cfg_path.with_name(cfg_path.name + ".bak")) if cfg_path.with_name(cfg_path.name + ".bak").exists() else "",
+    }
 
 
 # ---------------- 快捷方式（只新增，不动旧的） ----------------

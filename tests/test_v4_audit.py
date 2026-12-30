@@ -295,6 +295,9 @@ def test_process_start_does_not_spawn_duplicate_comfy(cfg, tmp_path):
     comfy_dir.mkdir()
     (comfy_dir / "main.py").write_text("print('x')", encoding="utf-8")
     cfg.set("comfyui.path", str(comfy_dir))
+    import sys as _sys
+
+    cfg.set("comfyui.python", _sys.executable)  # v4.1.0：不再静默回退，显式指定沙盒 Python
     spawned = []
 
     def popen_factory(cmd, **kw):
@@ -563,4 +566,4 @@ def test_media_path_endpoints_reject_outside_paths(cfg, tmp_path):
 # ============================================================
 def test_diagnostic_bundle_clean_checks(cfg):
     bundle = doctor.build_diagnostic_bundle(cfg, [{"id": "python", "name": "Python", "status": "ok", "detail": "3.12", "suggestion": ""}])
-    assert bundle["secrets_included"] is False and bundle["app_version"] == "4.0.0"
+    assert bundle["secrets_included"] is False and bundle["app_version"] == "4.1.0"

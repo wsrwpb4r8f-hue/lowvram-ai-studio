@@ -4,11 +4,13 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
 APP_NAME = "低显存 AI 工作台"
-VERSION = "4.0.0"
+VERSION = "4.1.0"
 
 SECRET_KEYS = ("civitai_api_key", "hf_token")
 
@@ -388,10 +390,15 @@ class Config:
         return Path(self.get("paths.models_root"))
 
     def subprocess_env(self, base: dict | None = None) -> dict:
-        """子进程/缓存环境变量：全部指向非 C 盘目录（HF_HOME、PIP_CACHE_DIR、TEMP 等）。"""
+        """子进程/缓存环境变量：全部指向非 C 盘目录（HF_HOME、PIP_CACHE_DIR、TEMP 等）。
+
+        v4.1.0：缓存/临时目录含中文等非 ASCII 字符时，统一改派到纯英文路径
+        （如 ``E:\\lowvram-studio\\cache\\triton``）。真机根因：triton 的 knobs.py 用 UTF-8 读取
+        ``TRITON_CACHE_DIR``，经 GBK 传递的中文路径会抛 ``UnicodeDecodeError``（19 分钟后崩溃）。
+        """
         env = dict(os.environ if base is None else base)
-        cache = self.cache_root
-        temp = self.temp_dir
+        cache = Path(ascii_cache_path(self.cache_root, "cache"))
+        temp = Path(ascii_cache_path(self.temp_dir, "temp"))
         mapping = {
             "HF_HOME": cache / "huggingface",
             "HUGGINGFACE_HUB_CACHE": cache / "huggingface" / "hub",
@@ -410,12 +417,43 @@ class Config:
             "TMPDIR": temp,
         }
         for k, v in mapping.items():
+            v_str = str(v)
+            # 在非 Windows 平台（测试/沙箱）遇到 "E:\\..." 这类盘符路径时不要真的去建目录
+            if os.name != "nt" and re.match(r"^[A-Za-z]:[\\/]", v_str):
+                env[k] = v_str
+                continue
             Path(v).mkdir(parents=True, exist_ok=True)
-            env[k] = str(v)
+            env[k] = v_str
         # HF_ENDPOINT 是 URL，不是目录：绝不能拿它去 mkdir（v2.0.0 会因此生成 "https:/hf-mirror.com" 垃圾目录）
         env["HF_ENDPOINT"] = str(self.hf_endpoint)
         env["UV_LINK_MODE"] = "copy"
         return env
+
+
+def ascii_cache_path(path: str | os.PathLike | None, kind: str = "cache") -> str:
+    """把可能含中文/空格的缓存目录换成纯 ASCII 路径（v4.1.0）。
+
+    - 原路径本身是纯 ASCII：原样返回（零改动）。
+    - Windows 盘符路径（``E:\\低显存AI工作台\\缓存``）：派生成 ``E:\\lowvram-studio\\cache``。
+    - POSIX 路径：取最长的纯 ASCII 前缀再拼 ``lowvram-studio/<kind>``，保证仍在原来可写的
+      目录树里（沙箱测试时也仍位于 tmp_path 下）。
+    返回字符串（而不是 Path），避免在非 Windows 测试机上把 ``E:\\...`` 当成相对目录。
+    """
+    s = str(path or "")
+    if s.isascii():
+        return s
+    m = re.match(r"^([A-Za-z]:)[\\/]", s)
+    if m:
+        return f"{m.group(1)}\\lowvram-studio\\{kind}"
+    p = Path(s)
+    parts: list[str] = []
+    for part in p.parts:
+        if part.isascii():
+            parts.append(part)
+        else:
+            break
+    base = Path(*parts) if parts else Path(tempfile.gettempdir())
+    return str(base / "lowvram-studio" / kind)
 
 
 def _strip_masked_secrets(patch: dict) -> dict:

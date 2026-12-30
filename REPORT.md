@@ -1,12 +1,25 @@
-# 低显存 AI 工作台（lowvram-ai-studio）— 交付报告（v4.0.0）
+# 低显存 AI 工作台（lowvram-ai-studio）— 交付报告（v4.1.0）
 
-> 版本：**v4.0.0（2026-12-30）** ← 基线 v3.0.0（git `2ae8a8d`，见文末「v3.0.0 交付报告（存档）」）
-> 审计与第五轮调研：`AUDIT_V4.md`
-> 仓库位置：`/workspace/lowvram-ai-studio/`（本地 Git，未公开推送）；发行包：`/workspace/lowvram-ai-studio-v4.0.0.zip`（外侧校验 `lowvram-ai-studio-v4.0.0.zip.sha256`）
+> 版本：**v4.1.0（2026-12-30）** ← 基线 v4.0.0（GitHub Release `v4.0.0`，见下文「v4.0.0 交付摘要（存档）」）
+> 本版修复：Windows RTX 5070 8GB 真机实测 8 项 bug（安装器深度合并/备份、`_resolve_python` 严格校验、`flux3` CLIPLoader + 16 步、`is_ref2va` 识别 `fasth3_omni`/`omni`、`video.profile` 默认 4、缓存/临时纯 ASCII 路径、WanGP 版本探测 v24.00、job error 最后 40 行 traceback）
+> 发行包：`/workspace/lowvram-ai-studio-v4.1.0.zip`（SHA-256 见 `SHA256SUMS.txt`）
 
 ---
 
-## v4.0.0 交付摘要（本次升级）
+## v4.1.0 真机修复摘要（本次）
+
+1. **安装器深度合并 & `.bak`**：已有 `config.local.json` 不覆盖，先备份（`备份/config.local.json.<ts>.bak` + `config.local.json.bak`），默认配置为底深度合并只补缺失键；保留 `comfyui.python`/`wangp.python`/`model_files`/`video`/`paths.*`；新装 `models_root` 优先探测 `<ComfyUI>/models`。
+2. **`_resolve_python` 严格失败**：显式 `comfyui.python`/`wangp.python` 缺失或缺 `yaml`(ComfyUI)/`torch`(WanGP) 时直接报错点名路径与模块，不再静默回退工作台 venv；补全 `../python_embeded`、`env_venv` 探测。
+3. **`CLIPLoader.type` 跟模型家族**：`flux3`/`qwen3vl` → `flux3`，`flux2`/klein 4B → `flux2`；`flux3` Klein 默认 `steps=16`（可手动改/偏好优先）。
+4. **`is_ref2va`**：匹配 `ref2va`/`fasth3_omni`/`fasth3`/`omni`（大小写不敏感），首帧/参考图写 `image_refs` + `video_prompt_type="I"`。
+5. **`video.profile` 生效**：`resolve_video_feature_plan` 回退读 `config.video.profile`，未设置默认 `4`。
+6. **纯 ASCII 缓存/临时路径**：`subprocess_env`、安装器 `build_env_map`/`write_config`、启动脚本把中文缓存路径派生成 `E:\\lowvram-studio\\cache` / `temp`，修复 triton `UnicodeDecodeError`。
+7. **WanGP 版本探测**：优先 `wgp.py` 的 `WanGP_version` 常量，其次 README 全文取最高版本（不截前 4000 字、不回退过时 CHANGELOG）。
+8. **job error 日志尾巴**：保留最后 40 行（≤4000 字符）真实 traceback，过滤 nanobind refleaks 页脚噪音。
+
+---
+
+## v4.0.0 交付摘要（存档）
 
 用户原话：「行，再检查检查，再深入，看看还有什么新想法，可以的话就加上，另外再检查再完善跑个4.0」，并再次叮嘱「记住质量」「不是半成品，不半成品，要高质」。
 
@@ -215,7 +228,7 @@
 - **放大模型**：`RealESRGAN_x4plus.pth` 63.9MB、**BSD-3-Clause**（可商用，设为默认）；`4x-UltraSharp` 63.9MB `.pth` / 66.9MB `.safetensors`、**CC BY-NC-SA 4.0（非商用）**（<https://huggingface.co/Kim2091/UltraSharp>，<https://openmodeldb.info/models/4x-UltraSharp>，<https://civitai.com/models/116225/4x-ultrasharp>）→ 不作默认、界面标红提示非商用。
 - **Civitai**：**无可靠官方国内镜像**（社区出现过 `civitai.com` / `civitai.green` 之分；替代站 LiblibAI / ModelScope / TusiArt 均非官方镜像）→ 只支持自填代理 + 自填 API Key（仅存本机），不使用不明第三方镜像。
 
-### 1.5 第二轮社区踩坑调研（已全部落到代码，来自并行研究交叉验证 @baobao8）
+### 1.5 第二轮社区踩坑调研（已全部落到代码，来自并行研究交叉验证）
 
 1. **隐藏 C 盘缓存全重定向**：`HF_HOME`、`PIP_CACHE_DIR`、`UV_CACHE_DIR` + `UV_LINK_MODE=copy`、`TORCH_HOME`、`TRITON_CACHE_DIR`、`TORCHINDUCTOR_CACHE_DIR`、`GRADIO_TEMP_DIR`、`TEMP`、`TMP`、`npm_config_cache`、`MPLCONFIGDIR`、`PYTHONPYCACHEPREFIX`、`XDG_CACHE_HOME` → 全部在 `config.subprocess_env()`、`installer/install_core.build_env_map()`、`启动_低显存AI工作台.bat` 三处一致设置并单测。
 2. **ComfyUI v0.16+ 动态显存（Dynamic VRAM）**：`--lowvram` 在动态显存启用时是空操作；`--novram/--highvram/--gpu-only/--cpu` 还会悄悄关闭动态显存导致更易 OOM。→ OOM 重试第①档改为 `--reserve-vram 1.5`（若 ComfyUI 是工作台拉起则自动带该参数重启），旧版才回退 `--lowvram`；界面说明写清。

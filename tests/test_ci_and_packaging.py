@@ -70,7 +70,7 @@ def test_repo_is_clean():
     spec.loader.exec_module(mod)
     problems = mod.check_clean(ROOT)
     assert problems == [], problems
-    assert mod.read_version() == "4.0.0"
+    assert mod.read_version() == "4.1.0"
 
 
 def test_package_is_deterministic_and_clean(tmp_path):
@@ -82,12 +82,12 @@ def test_package_is_deterministic_and_clean(tmp_path):
     for out in (a, b):
         res = subprocess.run([sys.executable, str(ROOT / "scripts" / "package_release.py"), "--out", str(out)], capture_output=True, text=True)
         assert res.returncode == 0, res.stdout + res.stderr
-    za = a / "lowvram-ai-studio-v4.0.0.zip"
-    zb = b / "lowvram-ai-studio-v4.0.0.zip"
+    za = a / "lowvram-ai-studio-v4.1.0.zip"
+    zb = b / "lowvram-ai-studio-v4.1.0.zip"
     assert za.exists() and zb.exists()
     assert hashlib.sha256(za.read_bytes()).hexdigest() == hashlib.sha256(zb.read_bytes()).hexdigest()
     sums = (a / "SHA256SUMS.txt").read_text(encoding="utf-8").strip()
-    assert sums.endswith("lowvram-ai-studio-v4.0.0.zip")
+    assert sums.endswith("lowvram-ai-studio-v4.1.0.zip")
     assert hashlib.sha256(za.read_bytes()).hexdigest() == sums.split()[0]
 
     names = zipfile.ZipFile(za).namelist()

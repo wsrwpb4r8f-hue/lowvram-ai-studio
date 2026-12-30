@@ -142,15 +142,15 @@ def test_plan_fixes_backup_apply_rollback(cfg, tmp_path):
 def test_diagnostic_bundle_redacts_secrets(cfg, tmp_path):
     cfg.set("network.civitai_api_key", "civ-TOP-SECRET-123456")
     cfg.set("network.hf_token", "test-hf-token-987654")
-    cfg.set("comfyui.path", "E:\\Users\\baobao\\ComfyUI")
+    cfg.set("comfyui.path", "E:\\Users\\alice\\ComfyUI")
     checks = doctor.run_checks(cfg, probes={"torch": lambda py: {"error": "no"}, "pagefile": lambda: {"available": False}, "long_paths": lambda: {"available": False}, "admin": False, "port_open": lambda h, p: False, "disks": ["/"], "runner": lambda c, **k: SimpleNamespace(returncode=1, stdout="", stderr="")})
     bundle = doctor.build_diagnostic_bundle(cfg, checks)
     s = json.dumps(bundle, ensure_ascii=False)
     assert "civ-TOP-SECRET-123456" not in s
     assert "test-hf-token-987654" not in s
     assert bundle["secrets_included"] is False
-    assert "baobao" not in s
-    assert doctor.redact_path("E:\\Users\\baobao\\ComfyUI") == "E:\\***\\ComfyUI"
+    assert "alice" not in s
+    assert doctor.redact_path("E:\\Users\\alice\\ComfyUI") == "E:\\***\\ComfyUI"
 
 
 def test_git_commit_and_update_plan(cfg, tmp_path):

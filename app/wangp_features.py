@@ -125,35 +125,69 @@ DRAFT_PRESET = {"resolution": "640x384", "frames": 81, "steps": 4}
 # ---------------- 版本识别 ----------------
 _VER_RE = re.compile(r"WanGP\s*v(\d+(?:\.\d+)+)", re.IGNORECASE)
 _VER_RE2 = re.compile(r"\bv(\d{2,3}\.\d{1,2})\b")
+_WGP_VERSION_RE = re.compile(r"^\s*WanGP_version\s*=\s*['\"](\d+(?:\.\d+)+)['\"]", re.MULTILINE)
+_HEADER_VERSION_RE = re.compile(r"^\s{0,3}#{1,4}\s.*?\bv(\d{2,3}(?:\.\d+)+)\b", re.IGNORECASE | re.MULTILINE)
+
+
+def _pick_latest(candidates: list[str]) -> str:
+    """从多个版本号里取最大的那个（版本号元组比较，24.10 > 18.19）。"""
+    vals = [c for c in candidates if c]
+    if not vals:
+        return ""
+    return max(vals, key=version_tuple)
 
 
 def parse_wangp_version(text: str) -> str:
-    """从 README/CHANGELOG 文本里取「最新」提到的大版本号（README 顶部就是最新更新）。"""
+    """从 README/CHANGELOG/wgp.py 文本里取「最新」版本号。
+
+    v4.1.0 修复：旧实现只看前 4000/6000 字符，而 WanGP 新版 README 前面是介绍和目录，
+    “Latest Updates” 里的版本标题在 6000 字之后 → 识别失败后回退到过时的 docs/CHANGELOG.md
+    （顶部还停在 v18.19），真机 v24.00 被错认成 v18.19。现在扫全文并取最高版本：
+    - wgp.py 的 ``WanGP_version = "24.00"`` 常量；
+    - ``WanGP v24.10`` / ``## 24th of December 2026: WanGP v24.00`` 标题；
+    - Markdown 标题里的 ``v24.00``。
+    """
     if not text:
         return ""
-    m = _VER_RE.search(text)
-    if m:
-        return m.group(1)
-    head = text[:4000]
-    m2 = _VER_RE2.search(head)
+    cands: list[str] = []
+    cands.extend(m.group(1) for m in _WGP_VERSION_RE.finditer(text))
+    cands.extend(m.group(1) for m in _VER_RE.finditer(text))
+    cands.extend(m.group(1) for m in _HEADER_VERSION_RE.finditer(text))
+    best = _pick_latest(cands)
+    if best:
+        return best
+    # 最后回退：只扫开头，防长日志里不相干的 vX.Y 干扰
+    m2 = _VER_RE2.search(text[:4000])
     return m2.group(1) if m2 else ""
 
 
 def detect_wangp_version(wangp_path: str | Path | None) -> dict[str, Any]:
-    """粗略识别本机 WanGP 版本：读 README.md / docs/CHANGELOG.md；读不到就返回 unknown（保守）。"""
+    """识别本机 WanGP 版本：优先 wgp.py 里的 WanGP_version 常量，其次 README.md 全文，最后看 CHANGELOG。"""
     if not wangp_path:
         return {"version": "", "source": "", "known": False, "note": "未设置 WanGP 路径"}
     root = Path(wangp_path)
     if not root.exists():
         return {"version": "", "source": "", "known": False, "note": "WanGP 目录不存在"}
+    # 1) 最权威：wgp.py 顶部 WanGP_version = "24.00"
+    try:
+        wgp = root / "wgp.py"
+        if wgp.exists():
+            with wgp.open("r", encoding="utf-8", errors="ignore") as f:
+                head = f.read(200_000)
+            m = _WGP_VERSION_RE.search(head)
+            if m:
+                return {"version": m.group(1), "source": "wgp.py", "known": True, "note": f"从 wgp.py 的 WanGP_version 常量识别到 WanGP v{m.group(1)}"}
+    except Exception:
+        pass
+    # 2) README.md 全文（新版前面是介绍，版本标题在后面）
     for rel in ("README.md", "docs/CHANGELOG.md", "CHANGELOG.md"):
         p = root / rel
         try:
             if p.exists():
-                txt = p.read_text(encoding="utf-8", errors="ignore")[:6000]
+                txt = p.read_text(encoding="utf-8", errors="ignore")
                 v = parse_wangp_version(txt)
                 if v:
-                    return {"version": v, "source": rel, "known": True, "note": f"从 {rel} 识别到 WanGP v{v}（粗略判断）"}
+                    return {"version": v, "source": rel, "known": True, "note": f"从 {rel} 识别到 WanGP v{v}（取全文最高版本）"}
         except Exception:
             continue
     return {"version": "", "source": "", "known": False, "note": "未能从 WanGP 目录识别版本（不会启用需新版本的功能）"}
@@ -179,8 +213,12 @@ def profile_cli_args(profile: str | None) -> list[str]:
     return ["--profile", p]
 
 
-def resolve_video_feature_plan(req: dict, wangp_version: dict | None) -> dict[str, Any]:
-    """根据用户勾选与 WanGP 版本给出：真正生效的 CLI profile、降级说明、配置建议卡。"""
+def resolve_video_feature_plan(req: dict, wangp_version: dict | None, config_profile: Any = None) -> dict[str, Any]:
+    """根据用户勾选、配置与 WanGP 版本给出：真正生效的 CLI profile、降级说明、配置建议卡。
+
+    v4.1.0：未在请求里指定 profile 时回退到 config.video.profile；仍未设置则默认 "4"
+    （8GB 显存推荐档），不再返回 None 导致 WanGP 丢失 --profile 4。
+    """
     wv = (wangp_version or {}).get("version") or ""
     known = bool((wangp_version or {}).get("known"))
     degraded: list[str] = []
@@ -199,7 +237,8 @@ def resolve_video_feature_plan(req: dict, wangp_version: dict | None) -> dict[st
     elif low_vram:
         profile = "4.5"
     else:
-        profile = None  # 交给旧版 low_vram_level 梯子 / WanGP 默认
+        # config.video.profile 回退（默认 4）；无效值也退回 4
+        profile = normalize_profile(config_profile) or DEFAULT_PROFILE
     if profile == "0":
         enabled.append("profile_0")
         if not known:

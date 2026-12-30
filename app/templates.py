@@ -128,6 +128,8 @@ TEMPLATES: list[dict[str, Any]] = [
             {"name": "人像细节增强 LoRA（可选，需与本模板底模同架构）", "strength": 0.6, "note": "不装也能用；装错底模会报形状不匹配"}
         ],
         "steps": 4,
+        # v4.1.0：配上 FLUX.3 Klein（flux3 / qwen3vl）模型时推荐默认 16 步（用户仍可在界面改）
+        "flux3_default_steps": 16,
         "cfg": 1.0,
         "sampler": "euler",
         "scheduler": "simple",
@@ -174,6 +176,7 @@ TEMPLATES: list[dict[str, Any]] = [
         "loras": [],
         "recommended_loras": [],
         "steps": 4,
+        "flux3_default_steps": 16,
         "cfg": 1.0,
         "sampler": "euler",
         "scheduler": "simple",
@@ -220,6 +223,7 @@ TEMPLATES: list[dict[str, Any]] = [
         "loras": [],
         "recommended_loras": [],
         "steps": 4,
+        "flux3_default_steps": 16,
         "cfg": 1.0,
         "sampler": "euler",
         "scheduler": "simple",
@@ -269,12 +273,35 @@ def auto_tune_for_checkpoint(checkpoint_name: str, params: dict) -> dict:
     return out
 
 
-def effective_params(template: dict, preferred: dict | None = None, overrides: dict | None = None) -> dict:
-    """模板默认 → 用户偏好记忆 → 本次手动覆盖 的优先级合并。"""
+FLUX3_KLEIN_DEFAULT_STEPS = 16
+
+
+def default_steps_for_family(template: dict, family: str | None = None) -> int:
+    """按 Klein 家族给推荐默认步数：flux3 → 16，flux2/其他 → 模板原值（4）。"""
+    if str(family or "").lower() == "flux3":
+        return int(template.get("flux3_default_steps", FLUX3_KLEIN_DEFAULT_STEPS))
+    return int(template["steps"])
+
+
+def template_model_family(template: dict, config) -> str | None:
+    """按当前配置里的模型文件名判定模板的 Klein 家族（flux3 / flux2）；非 Klein 模板返回 None。"""
+    if template.get("engine") != "flux2_klein":
+        return None
+    from .workflows import detect_flux_clip_type
+
+    files = {r["role"]: r["filename"] for r in required_model_files(template, config)}
+    return detect_flux_clip_type(files.get("unet", ""), files.get("clip", ""))
+
+
+def effective_params(template: dict, preferred: dict | None = None, overrides: dict | None = None, *, family: str | None = None) -> dict:
+    """模板默认 → 用户偏好记忆 → 本次手动覆盖 的优先级合并。
+
+    family="flux3" 时模板默认步数取 flux3_default_steps（16），用户偏好/本次手动覆盖仍然优先。
+    """
     params: dict[str, Any] = {
         "template_id": template["id"],
         "engine": template["engine"],
-        "steps": template["steps"],
+        "steps": default_steps_for_family(template, family),
         "cfg": template["cfg"],
         "sampler": template["sampler"],
         "scheduler": template["scheduler"],

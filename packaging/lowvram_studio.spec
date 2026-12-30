@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller onedir 打包规格（v4.0.0，**未在 Windows 上实际跑通**）。
+"""PyInstaller onedir 打包规格（v4.1.0，**未在 Windows 上实际跑通**）。
 
 用途：给不想装 Python 的人一个「免环境」的绿色包（onedir 比 onefile 稳：不用每次解压到
 %TEMP%、启动快、杀软误报少）。
@@ -32,7 +32,7 @@ datas = [(str(ROOT / "app" / "static"), "app/static")]
 binaries = []
 hiddenimports = [
     "app",
-    # v4.0.0 审计：显式列出全部子模块（包括 v2/v3/v4 新增），避免动态 import / 按需导入在打包后 MissingModule
+    # v4.1.0：显式列出全部子模块（包括 v2/v3/v4/v4.1 新增），避免动态 import / 按需导入在打包后 MissingModule
     "app.agentdeck_bridge",
     "app.audio_pipeline",
     "app.backup_center",

@@ -34,7 +34,7 @@ from .gallery import GalleryStore
 from .processes import ProcessManager
 from .reverse_prompt import ReverseRegistry, polish_prompt
 from .security import mask_secret
-from .templates import effective_params, get_template, list_templates, required_model_files
+from .templates import effective_params, get_template, list_templates, required_model_files, template_model_family
 from .workflows import build_flux2_gguf_txt2img, build_sdxl_txt2img, build_zimage_turbo_txt2img
 from .video_post import PostError, VideoPostProcessor, VideoPostQueue
 from .vram import GpuMonitor
@@ -346,12 +346,14 @@ def create_app(config: Config | None = None, ctx: AppContext | None = None) -> F
         out = []
         for t in list_templates():
             pref = context.prefs.get_preferred(t["id"])
+            family = template_model_family(t, context.config)
             out.append(
                 {
                     **t,
+                    "model_family": family,
                     "required_models": required_model_files(t, context.config),
                     "preferred": pref,
-                    "effective_default": effective_params(t, pref),
+                    "effective_default": effective_params(t, pref, family=family),
                     "stats": context.prefs.run_stats_summary("image", t["id"]),
                 }
             )

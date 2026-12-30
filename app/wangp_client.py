@@ -69,6 +69,19 @@ class WanGPResult:
         }
 
 
+REF2VA_MODEL_TOKENS = ("ref2va", "fasth3_omni", "fasth3", "omni")
+
+
+def is_ref2va_model(model_type: str | None) -> bool:
+    """v4.1.0：Ref2VA 系模型名判定（大小写不敏感）。
+
+    真机实锤：``minimax_h3_fasth3_omni`` 属于 Ref2VA 系，只传 image_start + image_prompt_type=S
+    会报 ``You must provide at least one Reference Image``；必须写 image_refs + video_prompt_type=I。
+    """
+    low = str(model_type or "").lower()
+    return any(tok in low for tok in REF2VA_MODEL_TOKENS)
+
+
 def build_settings(
     prompt: str,
     *,
@@ -97,15 +110,24 @@ def build_settings(
     if seed is not None:
         settings["seed"] = int(seed)
         settings["randomize_seed"] = False
+    ref_family = is_ref2va_model(model_type)
     if image_path:
         # 图生视频：首帧（image_prompt_type S + image_start；见 docs/SETTINGS.md）
         settings["image_prompt_type"] = image_prompt_type or "S"
         settings["image_start"] = str(Path(image_path).resolve())
     elif image_prompt_type:
         settings["image_prompt_type"] = image_prompt_type
-    if ref_images:
-        # Ref2VA 参考图（docs/SETTINGS.md：image_refs + video_prompt_type 含 I / KI）
-        settings["image_refs"] = [str(Path(p).resolve()) for p in ref_images]
+    # v4.1.0：Ref2VA 系（ref2va / fasth3_omni / fasth3 / omni）把首帧也当参考图写入 image_refs，
+    # 并设 video_prompt_type=I（用户明确给的 video_prompt_type 优先，如 KI）。
+    refs: list[str] = []
+    if ref_family and image_path:
+        refs.append(str(Path(image_path).resolve()))
+    for p in ref_images or []:
+        rp = str(Path(p).resolve())
+        if rp not in refs:
+            refs.append(rp)
+    if refs:
+        settings["image_refs"] = refs
         settings["video_prompt_type"] = video_prompt_type or "I"
     elif video_prompt_type:
         settings["video_prompt_type"] = video_prompt_type
@@ -114,6 +136,60 @@ def build_settings(
     if extra:
         settings.update(extra)
     return settings
+
+
+NANOBIND_NOISE_TOKENS = ("nanobind.readthedocs.io", "refleaks")
+
+
+def _is_bare_nanobind_noise(line: str) -> bool:
+    """过滤退出时的 nanobind refleaks 页脚噪音（它常是最后一行，会把真实 traceback 挤没）。"""
+    low = str(line or "").lower()
+    if not low.strip():
+        return False
+    if "nanobind.readthedocs.io" in low:
+        return True
+    return "nanobind" in low and ("refleaks" in low or "leaked" in low)
+
+
+def error_tail(lines: list[str] | None, max_lines: int = 40, max_chars: int = 4000) -> str:
+    """v4.1.0：取子进程输出最后 40 行有意义的日志（去掉尾部空行与 nanobind 页脚噪音，≤4000 字符）。"""
+    cleaned = [str(l).rstrip("\r\n") for l in (lines or [])]
+    while cleaned and not cleaned[-1].strip():
+        cleaned.pop()
+    kept = [l for l in cleaned if not _is_bare_nanobind_noise(l)]
+    while kept and not kept[-1].strip():
+        kept.pop()
+    text = "\n".join(kept[-max_lines:]).strip()
+    if len(text) > max_chars:
+        cut = text[-(max_chars - 1):]
+        nl = cut.find("\n")
+        if 0 <= nl < len(cut) - 1:
+            cut = cut[nl + 1:]
+        text = ("…" + cut)[-(max_chars):]
+    return text[:max_chars]
+
+
+def primary_error_line(lines: list[str] | None) -> str:
+    """从输出中挑一条最像真实报错的行（忽略 nanobind 噪音）。"""
+    kept = [str(l).strip() for l in (lines or []) if str(l).strip() and not _is_bare_nanobind_noise(str(l))]
+    for line in reversed(kept):
+        low = line.lower()
+        if any(tok in low for tok in ("error", "exception", "traceback", "you must provide", "out of memory", "failed", "cuda", "must be")):
+            return line
+    return kept[-1] if kept else ""
+
+
+def format_failure_detail(lines: list[str] | None, max_lines: int = 40, max_chars: int = 4000) -> str:
+    """组装 job error：关键报错行 + 最后 40 行日志（总长封顶 max_chars）。"""
+    tail = error_tail(lines, max_lines=max_lines, max_chars=max_chars)
+    if not tail:
+        return ""
+    head = primary_error_line(lines)
+    if head and head not in tail:
+        prefix = head + "\n--- WanGP 日志末尾 ---\n"
+        room = max(0, max_chars - len(prefix))
+        return (prefix + tail[-room:] if room else prefix.rstrip())[:max_chars]
+    return tail[:max_chars]
 
 
 def build_cli_args(settings: dict, *, low_vram_level: int = 0, extra_args: list[str] | None = None, attention: str | None = None, profile: str | None = None) -> list[str]:
@@ -335,7 +411,8 @@ class WangPClient:
         if timed_out:
             err = "WanGP 任务超时"
         elif not dry_run and rc != 0 and not cancelled:
-            err = lines[-1] if lines else f"WanGP 退出码 {rc}"
+            # v4.1.0：保留最后 40 行真实 traceback（过滤 nanobind 页脚噪音），不再只截最后一行
+            err = format_failure_detail(lines) or f"WanGP 退出码 {rc}"
         return WanGPResult(
             success=(rc == 0 and not cancelled) or dry_run,
             returncode=rc,

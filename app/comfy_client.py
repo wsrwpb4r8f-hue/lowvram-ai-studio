@@ -75,7 +75,14 @@ def history_error(history_entry: dict) -> str | None:
             if event in ("execution_error", "execution_interrupted"):
                 msg = (data or {}).get("exception_message") or event
                 exc_type = (data or {}).get("exception_type") or ""
-                return f"{exc_type}: {msg}" if exc_type else str(msg)
+                head = f"{exc_type}: {msg}" if exc_type else str(msg)
+                # v4.1.0：如果 ComfyUI 带回了 traceback，也附上最后 20 行（不再只留一行异常名）
+                tb = (data or {}).get("traceback")
+                if isinstance(tb, list) and tb:
+                    tail = "\n".join(str(x).rstrip() for x in tb[-20:]).strip()
+                    if tail:
+                        return head + "\n" + tail[-4000:]
+                return head
         return "ComfyUI 执行失败（status=error）"
     return None
 

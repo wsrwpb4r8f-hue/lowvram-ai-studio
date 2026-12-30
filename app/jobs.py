@@ -21,11 +21,13 @@ from .gpu_mutex import GpuBusyError, GpuMutex
 from .oom_retry import run_with_oom_retry_async
 from .preferences import PreferenceStore
 from .prompt_tools import apply_prompt_pipeline
-from .templates import auto_tune_for_checkpoint, effective_params, get_aspect, get_template, required_model_files
+from .processes import resolve_service_python
+from .templates import auto_tune_for_checkpoint, effective_params, get_aspect, get_template, required_model_files, template_model_family
 from .vram import GpuMonitor
-from .wangp_client import WangPClient, WanGPResult, build_settings
+from .wangp_client import WangPClient, WanGPResult, build_settings, error_tail, format_failure_detail, is_ref2va_model
 from .wangp_features import detect_wangp_version, draft_params, normalize_profile, refine_params, resolve_video_feature_plan
 from .workflows import (
+    detect_flux_clip_type,
     build_flux2_gguf_txt2img,
     build_flux2_img2img,
     build_flux2_txt2img,
@@ -226,18 +228,8 @@ class WangPFacade:
         )
 
     def _python(self) -> str:
-        explicit = self.config.get("wangp.python", "")
-        if explicit and Path(explicit).exists():
-            return explicit
-        wp = self.config.get("wangp.path", "")
-        if wp:
-            for rel in ("python_embeded/python.exe", "venv/Scripts/python.exe", ".venv/Scripts/python.exe", "venv/bin/python"):
-                p = Path(wp) / rel
-                if p.exists():
-                    return str(p)
-        import sys
-
-        return sys.executable
+        """v4.1.0：使用与 ProcessManager 同一套严格校验（缺 torch / 路径不存在直接报错，不回退工作台 venv）。"""
+        return resolve_service_python(self.config, "wangp")
 
     def available(self) -> bool:
         return self.client().available()
@@ -349,7 +341,10 @@ class JobManager:
             mode = req.get("mode") or "txt2img"
             overrides = {k: req.get(k) for k in ("aspect", "width", "height", "steps", "cfg", "sampler", "scheduler", "negative", "denoise", "lora", "lora_strength", "quality_tags")}
             overrides = {k: v for k, v in overrides.items() if v not in (None, "")}
-            params = effective_params(template, self.prefs.get_preferred(style_id), overrides)
+            pref = self.prefs.get_preferred(style_id)
+            explicit_steps = ("steps" in overrides) or bool(isinstance(pref, dict) and pref.get("steps") not in (None, ""))
+            model_family = template_model_family(template, self.config)
+            params = effective_params(template, pref, overrides, family=model_family)
             seed = req.get("seed")
             if seed is None or seed == "":
                 import random
@@ -429,6 +424,24 @@ class JobManager:
                 job.changes.append("局部重绘使用 SDXL 底模（FLUX.2 klein 局部重绘工作流未验证，暂不启用）")
                 engine = "sdxl"
                 model_info = await self._resolve_image_models(template, "sdxl_forced")
+            # v4.1.0：按实际解析到的模型/文本编码器文件名判定 Flux 家族；flux3 Klein 默认 16 步
+            if engine == "flux2_klein" and model_info.get("unet") and model_info.get("clip"):
+                actual_family = detect_flux_clip_type(str(model_info.get("unet", "")), str(model_info.get("clip", "")))
+                model_info["clip_type"] = actual_family
+                if actual_family == "flux3":
+                    model_info["label"] = "FLUX.3 Image Klein（flux3）"
+                if not explicit_steps:
+                    target_steps = int(template.get("flux3_default_steps", 16)) if actual_family == "flux3" else int(template.get("steps", 4))
+                    if int(params.get("steps", 0)) != target_steps:
+                        params["steps"] = target_steps
+                        job.changes.append(
+                            f"检测到 FLUX.3 Klein（flux3）模型：默认步数设为 {target_steps}（可在参数里手动改）"
+                            if actual_family == "flux3"
+                            else f"检测到 FLUX.2 Klein（flux2）模型：默认步数设为 {target_steps}"
+                        )
+                # 若用户显式给了步数（本次参数或偏好），则保留用户值（保持可配置）
+                if explicit_steps and "steps" in overrides:
+                    params["steps"] = int(overrides["steps"])
 
             # 上传输入图
             image_name = ""
@@ -932,9 +945,9 @@ class JobManager:
                 tmp_input = inp_dir / f"i2v_{job.id}.png"
                 tmp_input.write_bytes(img_bytes)
                 image_path = str(tmp_input)
-            # v2.0：Ref2VA 参考图（角色设定图等），仅 ref2va 模型才传入
+            # v2.0：Ref2VA 参考图（角色设定图等）；v4.1.0 识别 fasth3_omni / omni / fasth3
             ref_paths: list[str] = []
-            is_ref2va = "ref2va" in str(model_type).lower()
+            is_ref2va = is_ref2va_model(model_type)
             if is_ref2va and req.get("ref_images_b64"):
                 inp_dir.mkdir(parents=True, exist_ok=True)
                 for i, rb in enumerate(req.get("ref_images_b64") or []):
@@ -943,7 +956,11 @@ class JobManager:
                     rp = inp_dir / f"ref_{job.id}_{i}.png"
                     rp.write_bytes(base64.b64decode(_strip_data_url(rb)))
                     ref_paths.append(str(rp))
-            feature_plan = resolve_video_feature_plan(req, detect_wangp_version(self.config.get("wangp.path", "")))
+            feature_plan = resolve_video_feature_plan(
+                req,
+                detect_wangp_version(self.config.get("wangp.path", "")),
+                config_profile=self.config.get("video.profile"),
+            )
             if feature_plan.get("degraded"):
                 for d in feature_plan["degraded"]:
                     job.changes.append(d)
@@ -1020,10 +1037,20 @@ class JobManager:
                 if res.oom and not res.success:
                     raise ComfyOOMError("CUDA out of memory（WanGP 显存不足）")
                 if not res.success:
-                    tr = error_translator.summarize(res.error + "\n" + "\n".join(res.log_lines[-20:]))
+                    tr = error_translator.summarize((res.error or "") + "\n" + "\n".join(res.log_lines[-20:]))
                     if tr and tr.get("is_oom"):
                         raise ComfyOOMError("CUDA out of memory（WanGP 显存不足）")
-                    raise JobError(res.error or f"WanGP 失败（退出码 {res.returncode}）")
+                    # v4.1.0：job error 保留真实 traceback 最后 40 行，不再只留一行 nanobind 噪音
+                    detail = (res.error or "").strip()
+                    tail = format_failure_detail(res.log_lines or [], max_lines=40, max_chars=4000)
+                    if tail:
+                        low_detail = detail.lower()
+                        last_line = tail.splitlines()[-1].strip() if tail.splitlines() else ""
+                        if not detail or "nanobind.readthedocs.io" in low_detail or "refleaks" in low_detail:
+                            detail = tail
+                        elif last_line and last_line not in detail:
+                            detail = (detail + "\n--- WanGP 日志末尾 ---\n" + tail)[:4000]
+                    raise JobError(detail or f"WanGP 失败（退出码 {res.returncode}）")
                 return res
 
             async def on_change(attempt_no: int, changes: list[str], new_params: dict) -> None:

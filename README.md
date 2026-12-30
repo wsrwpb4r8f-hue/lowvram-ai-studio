@@ -1,10 +1,22 @@
-# 低显存 AI 工作台（LowVRAM AI Studio）v4.0.0
+# 低显存 AI 工作台（LowVRAM AI Studio）v4.1.0
 
 > 面向 8GB 显存笔记本（RTX 5070 Laptop 8GB / Blackwell sm_120）的「本地 AI 生图生视频统一工作台」。
 > 全程中文、说人话：**选风格 → 写提示词 → 选画幅 → 出图/出视频/成片 → 配音配乐 → 后处理**，不用碰任何节点。
 > 桌面只多一个快捷方式「低显存AI工作台」，ComfyUI 和 WanGP 在后台各自独立运行，**不占 C 盘、不删旧文件**。
+> v4.1.0 已按 Windows RTX 5070 8GB 真机实测结果修复 8 项问题（安装器配置深度合并/备份、Python 严格校验、`flux3` CLIPLoader、FastH3 Omni `image_refs`、`video.profile`、纯英文缓存路径、WanGP 版本探测、错误日志 40 行 traceback）。
 
 **状态说明**：本仓库在无 Windows / 无 GPU 的云端沙盒中开发，后端核心逻辑用 pytest（Mock ComfyUI HTTP/WS、真实子进程假 WanGP CLI、**真实 ffmpeg 9.0 音视频合成 / 视频后处理 / loudnorm** 等）实测通过；**所有涉及本机 Windows / GPU / ComfyUI / WanGP / 真实音频模型权重的运行路径均未实测，界面与文档统一标注「未验证，等本机实测」**。
+
+## 🆕 v4.1.0 修复（Windows RTX 5070 8GB 真机实测 8 项 bug，全部配回归测试）
+
+- 🛠 **安装器深度合并 + 自动备份**：已有 `config.local.json` 不再被覆盖——先备份到 `备份/config.local.json.<时间>.bak` 和同目录 `config.local.json.bak`，再以默认配置为底深度合并（只补缺失键，保留 `comfyui.python` / `wangp.python` / `model_files` / `video` / `paths.models_root` / `paths.ffmpeg` / `paths.ffprobe` 等用户值）；全新安装时 `paths.models_root` 优先探测 `<ComfyUI>/models`。
+- 🔍 **`_resolve_python` 严格报错**：显式配置的 `comfyui.python` / `wangp.python` 不存在、不是 python.exe、或缺少必需模块（ComfyUI 需 `yaml`，WanGP 需 `torch`）时直接报错并点名具体路径与缺失模块，**不再静默回退到工作台 venv**；同时补上便携版 `../python_embeded` 与 `env_venv` 探测。
+- 🎨 **`CLIPLoader.type` 跟着模型家族走**：`flux3` / `flux3-image-klein` / `qwen3vl` → `type="flux3"`（真机 1024×1024 / 16 步 / 41 秒出图），老 `flux2` / `klein` 4B → `type="flux2"`；`flux3` Klein 推荐默认 `steps=16`（用户手动改的步数/偏好仍然优先）。
+- 🎬 **`is_ref2va` 识别 `fasth3_omni` / `fasth3` / `omni`**：图生视频首帧自动同时写 `image_refs` + `video_prompt_type="I"`（真机 FastH3-Omni 832×480 / 124 帧 / 8 步 / profile 4 约 3 分 15 秒）。
+- ⚙️ **`video.profile` 生效**：`resolve_video_feature_plan` 未收到请求 profile 时读 `config.video.profile`，仍未设置则默认 `4`（8GB 显存推荐），WanGP 稳定收到 `--profile 4`。
+- 🧊 **缓存/临时目录强制纯 ASCII**：`subprocess_env` 与安装器、启动脚本发现缓存/临时目录含中文时自动派生成 `E:\lowvram-studio\cache\triton` / `...\torchinductor` 等纯英文路径，修复 triton `knobs.py` 因中文 `TRITON_CACHE_DIR` 经 GBK 传递抛 `UnicodeDecodeError` 的 19 分钟崩溃。
+- 🏷 **WanGP 版本探测修正**：优先读 `wgp.py` 的 `WanGP_version` 常量，其次扫 README 全文（不再只看前 4000 字后落回过时的 `docs/CHANGELOG.md`），真机 v24.00 不再被认成 v18.19。
+- 🧾 **job error 保留最后 40 行日志**：WanGP 失败时附带真实 traceback 最后 40 行（≤4000 字符），过滤 `nanobind` refleaks 页脚噪音，不再只剩最后一行噪音。
 
 ## 🆕 v4.0.0 新增（审计报告与第五轮调研见 `AUDIT_V4.md`）
 

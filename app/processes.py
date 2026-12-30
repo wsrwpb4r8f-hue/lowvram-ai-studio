@@ -47,6 +47,100 @@ def is_port_open(host: str, port: int, timeout: float = 0.3) -> bool:
         return False
 
 
+class PythonResolutionError(RuntimeError):
+    """v4.1.0：ComfyUI / WanGP 的 Python 路径或依赖校验失败（绝不静默回退到工作台 venv）。"""
+
+
+def _python_has_module(python_exe: str, module: str, timeout: float = 20.0) -> tuple[bool, str]:
+    """用 importlib.util.find_spec 快速检查模块是否存在（不真正 import torch，避免慢与副作用）。"""
+    code = "import importlib.util,sys; sys.exit(0 if importlib.util.find_spec(%r) is not None else 3)" % module
+    try:
+        res = subprocess.run([python_exe, "-c", code], capture_output=True, text=True, timeout=timeout)
+    except Exception as exc:
+        return False, f"无法运行 {python_exe}：{exc}"
+    if res.returncode == 0:
+        return True, ""
+    detail = (res.stderr or res.stdout or "").strip()
+    return False, (detail.splitlines()[-1] if detail else f"退出码 {res.returncode}")
+
+
+def _python_candidates(install_dir: str) -> list[Path]:
+    if not install_dir:
+        return []
+    base = Path(install_dir)
+    rels = (
+        "python_embeded/python.exe",
+        "python_embeded/python",
+        "venv/Scripts/python.exe",
+        ".venv/Scripts/python.exe",
+        "env_venv/Scripts/python.exe",
+        "venv/bin/python",
+        ".venv/bin/python",
+        "env_venv/bin/python",
+    )
+    out = [base / r for r in rels]
+    # ComfyUI_windows_portable 布局：python_embeded 与 ComfyUI 文件夹同级
+    out.append(base.parent / "python_embeded" / "python.exe")
+    out.append(base.parent / "python_embeded" / "python")
+    return out
+
+
+def resolve_python_strict(explicit: str, install_dir: str, *, role: str = "comfyui") -> str:
+    """解析并验证 ComfyUI / WanGP 使用的 Python（v4.1.0）。
+
+    规则：
+    - 显式配置了 ``comfyui.python`` / ``wangp.python``：路径不存在、不是文件、或缺必需模块
+      （ComfyUI=``yaml``，WanGP=``torch``）时，直接报错并点名具体路径与缺什么；
+    - 未显式配置：只在安装目录里的自带 Python（python_embeded / venv / .venv / env_venv）中找；
+      找不到或模块缺也直接报错；**绝不静默回退到工作台自己的 venv**。
+    """
+    role_label = "ComfyUI" if role == "comfyui" else "WanGP"
+    cfg_key = "comfyui.python" if role == "comfyui" else "wangp.python"
+    module = "yaml" if role == "comfyui" else "torch"
+    hint = "PyYAML，pip install pyyaml" if module == "yaml" else "PyTorch（按 WanGP 官方说明安装对应 CUDA 版本的 torch）"
+    explicit = str(explicit or "").strip()
+    if explicit:
+        p = Path(explicit)
+        if not p.exists():
+            raise PythonResolutionError(
+                f"{role_label} 配置的 Python 路径不存在：{explicit}（配置项 {cfg_key}）。"
+                f"请到「设置」改成真实存在的 python.exe（如 {role_label} 目录下的 python_embeded\\python.exe 或 venv\\Scripts\\python.exe），"
+                f"或清空 {cfg_key} 让工作台自动探测；已停止启动，不会静默改用工作台自己的 venv。"
+            )
+        if p.is_dir():
+            raise PythonResolutionError(
+                f"{role_label} 配置的 {cfg_key} 是文件夹而不是 python.exe：{explicit}。请改填具体的 python.exe 路径。"
+            )
+        ok, detail = _python_has_module(explicit, module)
+        if not ok:
+            raise PythonResolutionError(
+                f"{role_label} 的 Python（{explicit}）缺少必需模块 {module}（{hint}）。"
+                f"请改用装好 {role_label} 依赖的 Python，或在它里面 pip install 装上；详情：{detail}。（配置项 {cfg_key}；未回退到工作台 venv）"
+            )
+        return explicit
+    found = [c for c in _python_candidates(install_dir) if c.exists() and c.is_file()]
+    if not found:
+        raise PythonResolutionError(
+            f"在 {role_label} 目录（{install_dir or '未设置'}）里没找到自带的 python（已找 python_embeded / venv / .venv / env_venv），"
+            f"且未配置 {cfg_key}。请到「设置」填写 {role_label} 使用的 python.exe；不会静默回退到工作台自己的 venv。"
+        )
+    chosen = str(found[0])
+    ok, detail = _python_has_module(chosen, module)
+    if not ok:
+        raise PythonResolutionError(
+            f"{role_label} 自动找到的 Python（{chosen}）缺少必需模块 {module}（{hint}），详情：{detail}。"
+            f"请到「设置」的 {cfg_key} 指向装好 {role_label} 依赖的 python.exe。"
+        )
+    return chosen
+
+
+def resolve_service_python(config, service: str) -> str:
+    """从 config 解析 ComfyUI / WanGP 的 Python（供 ProcessManager 与 WangPFacade 共用）。"""
+    if service == "wangp":
+        return resolve_python_strict(config.get("wangp.python", ""), config.get("wangp.path", ""), role="wangp")
+    return resolve_python_strict(config.get("comfyui.python", ""), config.get("comfyui.path", ""), role="comfyui")
+
+
 @dataclass
 class LogEntry:
     ts: float
@@ -159,7 +253,7 @@ class ProcessManager:
         main_py = Path(comfy) / "main.py"
         if not main_py.exists():
             return None
-        python = self._resolve_python(self.config.get("comfyui.python", ""), comfy)
+        python = self._resolve_python(self.config.get("comfyui.python", ""), comfy, role="comfyui")
         port = int(self.config.get("comfyui.port", 8188))
         cmd = [python, str(main_py), "--listen", "127.0.0.1", "--port", str(port)]
         extra = self.config.get("comfyui.extra_args", []) or []
@@ -177,25 +271,11 @@ class ProcessManager:
         return p if p.exists() else None
 
     def wangp_python(self) -> str:
-        return self._resolve_python(self.config.get("wangp.python", ""), self.config.get("wangp.path", ""))
+        return self._resolve_python(self.config.get("wangp.python", ""), self.config.get("wangp.path", ""), role="wangp")
 
-    def _resolve_python(self, explicit: str, install_dir: str) -> str:
-        if explicit and Path(explicit).exists():
-            return explicit
-        if install_dir:
-            # 便携版常见位置
-            for cand in (
-                Path(install_dir) / "python_embeded" / "python.exe",
-                Path(install_dir) / "venv" / "Scripts" / "python.exe",
-                Path(install_dir) / ".venv" / "Scripts" / "python.exe",
-                Path(install_dir) / "venv" / "bin" / "python",
-            ):
-                if cand.exists():
-                    return str(cand)
-        # 本工作台 venv 或当前解释器
-        import sys
-
-        return sys.executable
+    def _resolve_python(self, explicit: str, install_dir: str, *, role: str = "comfyui") -> str:
+        """v4.1.0：严格校验显式/自带 Python 与必需模块（yaml / torch），不再静默回退到工作台 venv。"""
+        return resolve_python_strict(explicit, install_dir, role=role)
 
     # ---------------- 启停 ----------------
     def status(self, name: str) -> dict:
@@ -270,7 +350,12 @@ class ProcessManager:
         # 已经有一个工作台拉起的 ComfyUI 在启动中（进程还活着）：直接返回状态，不再新开
         if svc.owned and svc.proc is not None and svc.proc.poll() is None:
             return self.status("comfyui")
-        cmd = self.comfy_command()
+        try:
+            cmd = self.comfy_command()
+        except PythonResolutionError as exc:
+            svc.state = ServiceState.ERROR
+            svc.last_error = str(exc)
+            return self.status("comfyui")
         if cmd is None:
             svc.state = ServiceState.ERROR
             svc.last_error = "没找到 ComfyUI 路径（设置里填 ComfyUI 文件夹，里面应有 main.py）"
