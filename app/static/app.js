@@ -525,12 +525,52 @@
   // ---------------- 生视频 ----------------
   $("#vidMode").addEventListener("change", () => { $("#vidUploadRow").style.display = $("#vidMode").value === "i2v" ? "flex" : "none"; });
 
+  // v4.3.0：FastH3-Omni pruned 固定 8 步蒸馏（真机 16 步实测无效）→ 成片页选中该模型时锁定步数 8
+  const FASTH3_OMNI_MODEL_JS = "minimax_h3_fasth3_omni";
+  function syncSbStepsLock() {
+    const sel = $("#sbVideoModel");
+    const inp = $("#sbSteps");
+    const hint = $("#sbStepsHint");
+    if (!sel || !inp) return;
+    const locked = sel.value === FASTH3_OMNI_MODEL_JS;
+    if (locked) {
+      inp.value = 8;
+      inp.disabled = true;
+      if (hint) hint.textContent = "锁定 8 步（FastH3-Omni pruned 固定 8 步蒸馏：真机 16 步实测 denoising 仍 8/8、中间帧逐字节相同，步数无效）";
+    } else {
+      inp.disabled = false;
+      if (hint) hint.textContent = "";
+    }
+  }
+  if ($("#sbVideoModel")) {
+    $("#sbVideoModel").addEventListener("change", syncSbStepsLock);
+    syncSbStepsLock();
+  }
+
+  // v4.3.0：主「生视频」页若当前配置的视频模型是 FastH3-Omni pruned，同样锁定步数 8
+  function syncVidStepsLock() {
+    const inp = $("#vidSteps");
+    const hint = $("#vidStepsHint");
+    if (!inp) return;
+    const model = ((state.config || {}).video || {}).model_type || "";
+    const locked = /fasth3|omni/i.test(model);
+    if (locked) {
+      inp.value = 8;
+      inp.disabled = true;
+      if (hint) hint.textContent = "当前视频模型 " + model + " 是固定 8 步蒸馏（真机 16 步实测无效）→ 步数已锁定 8";
+    } else {
+      inp.disabled = false;
+      if (hint) hint.textContent = "FastH3-Omni pruned 固定 8 步蒸馏（真机实测 16 步无效、写死 8）；其他 H3 模型默认 8 步可改";
+    }
+  }
+  syncVidStepsLock();
+
   $("#btnGenerateVideo").addEventListener("click", async () => {
     const prompt = $("#vidPrompt").value.trim();
     if (!prompt) return toast("请写视频提示词", false);
     const payload = {
       mode: $("#vidMode").value, prompt: prompt, resolution: $("#vidResolution").value,
-      frames: Number($("#vidFrames").value), steps: Number($("#vidSteps").value) || 8,
+      frames: Number($("#vidFrames").value), steps: $("#vidSteps").disabled ? 8 : (Number($("#vidSteps").value) || 8),
       seed: $("#vidSeed").value === "" ? null : Number($("#vidSeed").value),
       profile: $("#vidProfile") ? $("#vidProfile").value : "4",
       smart_inputs_chunker: $("#vidChunker") ? $("#vidChunker").value : "auto",
@@ -650,6 +690,7 @@
       }));
       const cfg = state.config || await api("/api/config");
       state.config = cfg;
+      syncVidStepsLock();
       $("#hfEndpointShow").textContent = cfg.network.hf_mirror + (cfg.network.use_hf_mirror ? "（当前使用镜像）" : "（当前用官方源）");
     } catch (e) { toast(e.message, false); }
   }
@@ -1339,6 +1380,7 @@
       $("#sbVideoModel").value = (p.video && p.video.model_type) || "minimax_h3_fl2va_pruned";
       $("#sbResolution").value = (p.video && p.video.resolution) || "832x480";
       $("#sbSteps").value = (p.video && p.video.steps) || 8;
+      syncSbStepsLock();
       $("#sbDraft").checked = !!(p.video && p.video.draft_preview);
       if ($("#sbWildcardMode")) $("#sbWildcardMode").value = p.wildcard_mode || "off";
       const oc = p.output || {};
@@ -1380,7 +1422,7 @@
       video: {
         model_type: $("#sbVideoModel").value,
         resolution: $("#sbResolution").value,
-        steps: Number($("#sbSteps").value) || 8,
+        steps: $("#sbVideoModel").value === FASTH3_OMNI_MODEL_JS ? 8 : (Number($("#sbSteps").value) || 8),
         draft_preview: $("#sbDraft").checked,
         profile: "4",
         smart_inputs_chunker: "auto",
@@ -1603,7 +1645,7 @@
       intensity: ($("#ocIntensity") && $("#ocIntensity").value) || null,
       duration_s: ($("#ocDuration") && $("#ocDuration").value) || null,
       resolution: ($("#ocResolution") && $("#ocResolution").value) || null,
-      steps: ($("#ocSteps") && $("#ocSteps").value) ? Number($("#ocSteps").value) : null,
+      // 步数：FastH3-Omni pruned 固定 8 步蒸馏，不传假步数（后端写死 8）
       seed: ($("#ocSeed") && $("#ocSeed").value !== "") ? Number($("#ocSeed").value) : null,
     };
     const f = $("#ocFirstFrame") && $("#ocFirstFrame").files[0];
@@ -1619,7 +1661,7 @@
       const sp = p.settings_preview || {};
       $("#ocCameraOut").innerHTML =
         "运镜：<b>" + esc((r.preset && r.preset.name) || oc.preset_name || "") + "</b> · 强度 " + esc(oc.intensity_label || oc.intensity || "") +
-        " · " + esc(p.resolution) + " · " + esc(p.frames) + " 帧 · " + esc(p.steps) + " 步 · profile " + esc(p.profile) +
+        " · " + esc(p.resolution) + " · " + esc(p.frames) + " 帧 · " + esc(p.steps) + " 步（🔒 固定）· profile " + esc(p.profile) +
         " · 模型 " + esc(p.model_type) + " · video_prompt_type=" + esc(p.video_prompt_type) +
         " · settings_preview.image_refs " + esc((sp.image_refs || []).length) + " 张" +
         '<pre class="code-box">' + esc(p.prompt || "") + '</pre>' +
@@ -1884,6 +1926,7 @@
       toast("配置已保存" + (r.backup_path ? "（旧配置已备份）" : ""));
       $("#wizard").classList.remove("on");
       state.config = await api("/api/config");
+      syncVidStepsLock();
     } catch (e) { toast(e.message, false); }
   });
 
@@ -2508,6 +2551,7 @@
       showBackupResult("✅ 已恢复 " + r.restored_count + " 个文件\n回滚点：" + r.rollback_point + "\n" + r.note + ((r.warnings || []).length ? "\n" + r.warnings.join("\n") : ""));
       toast("恢复完成（已自动创建回滚点）");
       state.config = await api("/api/config");
+      syncVidStepsLock();
       loadBackups();
     } catch (e) { toast(e.message, false); }
   }
@@ -2631,6 +2675,7 @@
   (async function init() {
     try {
       state.config = await api("/api/config");
+      syncVidStepsLock();
       await loadTemplates();
       fillQueueStyles();
       fillSbStyles();

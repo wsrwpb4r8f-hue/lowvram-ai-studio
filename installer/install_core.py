@@ -177,6 +177,8 @@ def build_env_map(work_root: str) -> dict[str, str]:
         "TORCH_HOME": _ascii_join(cache, "torch"),
         "TORCHINDUCTOR_CACHE_DIR": _ascii_join(cache, "torchinductor"),
         "TRITON_CACHE_DIR": _ascii_join(cache, "triton"),
+        "TORCH_EXTENSIONS_DIR": _ascii_join(cache, "torch_extensions"),
+        "CUDA_CACHE_PATH": _ascii_join(cache, "cuda"),
         "GRADIO_TEMP_DIR": _ascii_join(temp, "gradio"),
         "MPLCONFIGDIR": _ascii_join(cache, "matplotlib"),
         "npm_config_cache": _ascii_join(cache, "npm"),

@@ -14,6 +14,40 @@ VERSION = "4.3.0"
 
 SECRET_KEYS = ("civitai_api_key", "hf_token")
 
+# v4.3.0：子进程缓存/临时环境变量全名单（必须纯 ASCII）。
+# 2026-12-30 真机（SSH 会话编码）：TRITON_CACHE_DIR 指向中文路径时，经 GBK 传递会把 WanGP 整个弄挂；
+# 改成纯英文 E:\muse\triton-cache 后正常 → 工作台统一兜底到 E:\lowvram-studio\cache\triton。
+CACHE_ENV_KEYS = (
+    "HF_HOME",
+    "HUGGINGFACE_HUB_CACHE",
+    "PIP_CACHE_DIR",
+    "UV_CACHE_DIR",
+    "TORCH_HOME",
+    "TORCHINDUCTOR_CACHE_DIR",
+    "TRITON_CACHE_DIR",
+    "TORCH_EXTENSIONS_DIR",
+    "CUDA_CACHE_PATH",
+    "GRADIO_TEMP_DIR",
+    "XDG_CACHE_HOME",
+    "MPLCONFIGDIR",
+    "npm_config_cache",
+    "PYTHONPYCACHEPREFIX",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+)
+TEMP_ENV_KEYS = ("TEMP", "TMP", "TMPDIR")
+
+
+def non_ascii_cache_vars(env: dict | None) -> list[str]:
+    """返回 env 里值含非 ASCII 字符的缓存/临时环境变量名（v4.3.0 坑点自检）。"""
+    bad: list[str] = []
+    for k in CACHE_ENV_KEYS:
+        v = (env or {}).get(k)
+        if v is not None and not str(v).isascii():
+            bad.append(k)
+    return bad
+
 
 def _fill_dynamic_defaults(cfg: dict) -> dict:
     """把空白的路径字段按 work_root 填好。"""
@@ -389,40 +423,51 @@ class Config:
             return Path(comfy) / "models"
         return Path(self.get("paths.models_root"))
 
+    def cache_env_mapping(self) -> dict[str, str]:
+        """子进程/缓存环境变量（不建目录、不读 os.environ）：全部指向纯 ASCII 路径（v4.3.0）。"""
+        cache = Path(ascii_cache_path(self.cache_root, "cache"))
+        temp = Path(ascii_cache_path(self.temp_dir, "temp"))
+        return {
+            "HF_HOME": str(cache / "huggingface"),
+            "HUGGINGFACE_HUB_CACHE": str(cache / "huggingface" / "hub"),
+            "PIP_CACHE_DIR": str(cache / "pip"),
+            "UV_CACHE_DIR": str(cache / "uv"),
+            "TORCH_HOME": str(cache / "torch"),
+            "TORCHINDUCTOR_CACHE_DIR": str(cache / "torchinductor"),
+            "TRITON_CACHE_DIR": str(cache / "triton"),
+            "TORCH_EXTENSIONS_DIR": str(cache / "torch_extensions"),
+            "CUDA_CACHE_PATH": str(cache / "cuda"),
+            "GRADIO_TEMP_DIR": str(temp / "gradio"),
+            "XDG_CACHE_HOME": str(cache),
+            "MPLCONFIGDIR": str(cache / "matplotlib"),
+            "npm_config_cache": str(cache / "npm"),
+            "PYTHONPYCACHEPREFIX": str(cache / "pycache"),
+            "TEMP": str(temp),
+            "TMP": str(temp),
+            "TMPDIR": str(temp),
+        }
+
     def subprocess_env(self, base: dict | None = None) -> dict:
         """子进程/缓存环境变量：全部指向非 C 盘目录（HF_HOME、PIP_CACHE_DIR、TEMP 等）。
 
         v4.1.0：缓存/临时目录含中文等非 ASCII 字符时，统一改派到纯英文路径
         （如 ``E:\\lowvram-studio\\cache\\triton``）。真机根因：triton 的 knobs.py 用 UTF-8 读取
         ``TRITON_CACHE_DIR``，经 GBK 传递的中文路径会抛 ``UnicodeDecodeError``（19 分钟后崩溃）。
+
+        v4.3.0（2026-12-30 真机 SSH 会话编码）：TRITON_CACHE_DIR 指向中文路径时 SSH 会话编码会把
+        WanGP 整个弄挂（实测 ``E:\\muse\\triton-cache`` 正常）→ 额外补上 TORCH_EXTENSIONS_DIR /
+        CUDA_CACHE_PATH，并在写进 env 前逐个再校验一遍必须纯 ASCII。
         """
         env = dict(os.environ if base is None else base)
-        cache = Path(ascii_cache_path(self.cache_root, "cache"))
-        temp = Path(ascii_cache_path(self.temp_dir, "temp"))
-        mapping = {
-            "HF_HOME": cache / "huggingface",
-            "HUGGINGFACE_HUB_CACHE": cache / "huggingface" / "hub",
-            "PIP_CACHE_DIR": cache / "pip",
-            "UV_CACHE_DIR": cache / "uv",
-            "TORCH_HOME": cache / "torch",
-            "TORCHINDUCTOR_CACHE_DIR": cache / "torchinductor",
-            "TRITON_CACHE_DIR": cache / "triton",
-            "GRADIO_TEMP_DIR": temp / "gradio",
-            "XDG_CACHE_HOME": cache,
-            "MPLCONFIGDIR": cache / "matplotlib",
-            "npm_config_cache": cache / "npm",
-            "PYTHONPYCACHEPREFIX": cache / "pycache",
-            "TEMP": temp,
-            "TMP": temp,
-            "TMPDIR": temp,
-        }
-        for k, v in mapping.items():
-            v_str = str(v)
+        mapping = self.cache_env_mapping()
+        for k, v_str in mapping.items():
+            if not v_str.isascii():
+                v_str = ascii_cache_path(v_str, "temp" if k in TEMP_ENV_KEYS else "cache")
             # 在非 Windows 平台（测试/沙箱）遇到 "E:\\..." 这类盘符路径时不要真的去建目录
             if os.name != "nt" and re.match(r"^[A-Za-z]:[\\/]", v_str):
                 env[k] = v_str
                 continue
-            Path(v).mkdir(parents=True, exist_ok=True)
+            Path(v_str).mkdir(parents=True, exist_ok=True)
             env[k] = v_str
         # HF_ENDPOINT 是 URL，不是目录：绝不能拿它去 mkdir（v2.0.0 会因此生成 "https:/hf-mirror.com" 垃圾目录）
         env["HF_ENDPOINT"] = str(self.hf_endpoint)
@@ -431,20 +476,26 @@ class Config:
 
 
 def ascii_cache_path(path: str | os.PathLike | None, kind: str = "cache") -> str:
-    """把可能含中文/空格的缓存目录换成纯 ASCII 路径（v4.1.0）。
+    """把可能含中文/空格的缓存目录换成纯 ASCII 路径（v4.1.0，v4.3.0 加强空路径/兜底）。
 
     - 原路径本身是纯 ASCII：原样返回（零改动）。
     - Windows 盘符路径（``E:\\低显存AI工作台\\缓存``）：派生成 ``E:\\lowvram-studio\\cache``。
     - POSIX 路径：取最长的纯 ASCII 前缀再拼 ``lowvram-studio/<kind>``，保证仍在原来可写的
       目录树里（沙箱测试时也仍位于 tmp_path 下）。
+    - 空路径 / 连系统临时目录也含非 ASCII：退到 ``\lowvram-studio\<kind>`` 纯英文兜底。
     返回字符串（而不是 Path），避免在非 Windows 测试机上把 ``E:\\...`` 当成相对目录。
     """
-    s = str(path or "")
-    if s.isascii():
+    s = str(path or "").strip()
+    if s and s.isascii():
         return s
-    m = re.match(r"^([A-Za-z]:)[\\/]", s)
+    m = re.match(r"^([A-Za-z]:)[\\/]", s) if s else None
     if m:
         return f"{m.group(1)}\\lowvram-studio\\{kind}"
+    if not s:
+        t = str(Path(tempfile.gettempdir()) / "lowvram-studio" / kind)
+        if t.isascii():
+            return t
+        return f"/tmp/lowvram-studio/{kind}" if os.name != "nt" else f"C:\\lowvram-studio\\{kind}"
     p = Path(s)
     parts: list[str] = []
     for part in p.parts:
@@ -453,7 +504,10 @@ def ascii_cache_path(path: str | os.PathLike | None, kind: str = "cache") -> str
         else:
             break
     base = Path(*parts) if parts else Path(tempfile.gettempdir())
-    return str(base / "lowvram-studio" / kind)
+    out = str(base / "lowvram-studio" / kind)
+    if out.isascii():
+        return out
+    return f"/tmp/lowvram-studio/{kind}" if os.name != "nt" else f"C:\\lowvram-studio\\{kind}"
 
 
 def _strip_masked_secrets(patch: dict) -> dict:

@@ -7,6 +7,8 @@ for %%I in ("%APP_DIR%..") do set "WORK_ROOT=%%~fI"
 
 rem ---- 所有缓存 / 临时文件重定向到工作目录（E 盘），不占 C 盘 ----
 rem v4.1.0：强制纯英文缓存/临时路径（triton 的 knobs.py 用 UTF-8 读 TRITON_CACHE_DIR，中文路径会崩）
+rem v4.3.0（2026-12-30 真机 SSH 会话编码实测）：TRITON_CACHE_DIR 指向中文路径时 SSH 会话编码会把 WanGP 整个弄挂；
+rem   纯英文 E:\muse\triton-cache 实测正常 → 这里统一兜底到 <盘符>:\lowvram-studio\cache\triton（纯 ASCII）。
 set "CACHE=%~d0\lowvram-studio\cache"
 set "TMPDIR=%~d0\lowvram-studio\temp"
 set "TEMP=%~d0\lowvram-studio\temp"
@@ -19,6 +21,8 @@ set "UV_LINK_MODE=copy"
 set "TORCH_HOME=%CACHE%\torch"
 set "TRITON_CACHE_DIR=%CACHE%\triton"
 set "TORCHINDUCTOR_CACHE_DIR=%CACHE%\torchinductor"
+set "TORCH_EXTENSIONS_DIR=%CACHE%\torch_extensions"
+set "CUDA_CACHE_PATH=%CACHE%\cuda"
 set "GRADIO_TEMP_DIR=%TMPDIR%\gradio"
 set "MPLCONFIGDIR=%CACHE%\matplotlib"
 set "npm_config_cache=%CACHE%\npm"
@@ -43,6 +47,7 @@ if "%PY%"=="python" (
 
 cd /d "%APP_DIR%"
 echo 正在启动 低显存 AI 工作台 ...（关闭窗口即退出并回收工作台启动的子进程）
+echo 缓存路径已强制为纯英文：%CACHE% —— 中文路径在 SSH 会话编码下会让 WanGP 崩溃
 "%PY%" -m app.desktop %*
 if errorlevel 1 (
   echo.

@@ -22,17 +22,31 @@ import re
 from pathlib import Path
 
 from . import storyboard
-from .wangp_client import build_settings, is_ref2va_model
+from .wangp_client import (
+    FASTH3_OMNI_FIXED_STEPS,
+    FASTH3_OMNI_STEPS_NOTE,
+    build_settings,
+    is_ref2va_model,
+    wangp_lora_subdir,
+)
 from .wangp_features import normalize_profile
 
 ONECLICK_SCHEMA = "lowvram-oneclick/4.2"
 FASTH3_OMNI_MODEL = "minimax_h3_fasth3_omni"
 DEFAULT_RESOLUTION = "832x480"
-DEFAULT_STEPS = 8  # unverified_preset：占位值，8 vs 16 步对照待本机实测
+# v4.3.0（2026-12-30 真机实测 #105）：FastH3-Omni pruned 是固定 8 步蒸馏（16 步实测 denoising 仍 8/8，
+# 中间帧与 8 步逐字节相同），步数写死 8，不再暴露无效的假步数选项。
+DEFAULT_STEPS = FASTH3_OMNI_FIXED_STEPS
+STEPS_LOCKED = True
+STEPS_NOTE = FASTH3_OMNI_STEPS_NOTE
 DEFAULT_FPS = 24
 DEFAULT_PROFILE = "4"
 DEFAULT_DURATION_S = 5.0
 MAX_IMAGE_BYTES = 25 * 1024 * 1024  # 首帧图上限 25MB
+# 真机：LoRA 必须放 loras/minimax_h3/ 子目录，settings 字段名 activated_loras（不是 loras）
+LORA_SUBDIR = wangp_lora_subdir(FASTH3_OMNI_MODEL) or "minimax_h3"
+LORA_FOLDER = f"loras/{LORA_SUBDIR}/"
+LORA_SETTINGS_FIELD = "activated_loras"
 
 INTENSITY_CHOICES = ("subtle", "medium", "strong")
 INTENSITY_LABELS = {
@@ -262,10 +276,13 @@ CAMERA_MOVE_PRESETS: list[dict] = [
 for _p in CAMERA_MOVE_PRESETS:
     _p.setdefault("model_type", FASTH3_OMNI_MODEL)
     _p.setdefault("profile", DEFAULT_PROFILE)
-    # v4.3.0：FastH3-Omni 默认 8 步 vs 16 步尚未成组对照，统一挂占位标记（绝不当作实测结论）
-    _p.setdefault("preset_status", "unverified_preset")
-    _p.setdefault("steps_status", "unverified_preset")
-    _p.setdefault("preset_note", "待本机实测：默认 8 步仍是占位值，8 vs 16 步对照数据未出。")
+    # v4.3.0：2026-12-30 真机实测已定稿（verified_real_device）——FastH3-Omni pruned 步数写死 8。
+    _p.setdefault("preset_status", "verified_real_device")
+    _p.setdefault("steps_status", "verified_real_device")
+    _p.setdefault("steps_locked", True)
+    _p.setdefault("steps_fixed", FASTH3_OMNI_FIXED_STEPS)
+    _p.setdefault("preset_note", "真机实测已定稿（2026-12-30 RTX 5070 8GB）：" + STEPS_NOTE)
+    _p["recommended_steps"] = FASTH3_OMNI_FIXED_STEPS
 
 _CAMERA_BY_ID = {p["id"]: p for p in CAMERA_MOVE_PRESETS}
 
@@ -516,11 +533,14 @@ def build_camera_move_payload(
     if dur <= 0 or dur > 15:
         raise OneClickError("时长需在 0–15 秒之间")
     frames = frames_for_duration(dur)
-    try:
-        st = int(steps if steps not in (None, "") else preset["recommended_steps"])
-    except Exception as exc:
-        raise OneClickError("步数必须是整数") from exc
-    st = max(1, min(50, st))
+    # v4.3.0：FastH3-Omni pruned 步数写死 8；外部传来的 steps 一律忽略（不再产生假步数）。
+    steps_requested = None
+    if steps not in (None, ""):
+        try:
+            steps_requested = int(steps)
+        except Exception as exc:
+            raise OneClickError("步数必须是整数") from exc
+    st = FASTH3_OMNI_FIXED_STEPS
     try:
         fps_v = max(8, min(60, int(fps or DEFAULT_FPS)))
     except Exception as exc:
@@ -576,6 +596,9 @@ def build_camera_move_payload(
         "template_name": f"运镜·{preset['name']}",
         "style_id": "oneclick_camera",
         "settings_preview": settings_preview,
+        "steps_locked": STEPS_LOCKED,
+        "steps_note": STEPS_NOTE,
+        "steps_requested_ignored": (steps_requested if steps_requested not in (None, FASTH3_OMNI_FIXED_STEPS) else None),
         "oneclick": {
             "schema": ONECLICK_SCHEMA,
             "kind": "camera_move",
@@ -586,9 +609,14 @@ def build_camera_move_payload(
             "duration_s": dur,
             "resolution": res,
             "steps": st,
+            "steps_locked": STEPS_LOCKED,
+            "steps_note": STEPS_NOTE,
             "profile": prof,
             "model_type": FASTH3_OMNI_MODEL,
             "ref2va": is_ref2va_model(FASTH3_OMNI_MODEL),
+            "preset_status": "verified_real_device",
+            "lora_folder": LORA_FOLDER,
+            "lora_settings_field": LORA_SETTINGS_FIELD,
             "prompt_zh": camera_motion_line_zh(preset, lvl),
             "subject": subject.strip(),
             "scene": scene.strip(),
@@ -1016,6 +1044,8 @@ def expand_comic_preset(
             "model_type": FASTH3_OMNI_MODEL,
             "resolution": DEFAULT_RESOLUTION,
             "steps": DEFAULT_STEPS,
+            "steps_locked": STEPS_LOCKED,
+            "steps_note": STEPS_NOTE,
             "fps": DEFAULT_FPS,
             "low_vram": False,
             "profile": DEFAULT_PROFILE,

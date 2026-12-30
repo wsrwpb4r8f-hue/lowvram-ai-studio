@@ -71,6 +71,88 @@ class WanGPResult:
 
 REF2VA_MODEL_TOKENS = ("ref2va", "fasth3_omni", "fasth3", "omni")
 
+# v4.3.0（2026-12-30 真机实测 #105）：
+# - FastH3-Omni pruned 固定 8 步蒸馏：16 步实测 denoising 仍是 8/8、中间帧与 8 步逐字节相同，
+#   步数参数被忽略 → 写死 8，UI 与后端都不给无效的假步数选项。
+# - WanGP LoRA 必须放 loras/minimax_h3/ 子目录（放 loras/ 根目录报 missing）；
+#   settings 字段名是 activated_loras（不是 loras），权重字符串放 loras_multipliers。
+FASTH3_OMNI_FIXED_STEPS = 8
+FASTH3_OMNI_STEPS_NOTE = (
+    "FastH3-Omni pruned 是固定 8 步蒸馏：真机 16 步实测 denoising 仍是 8/8，中间帧与 8 步逐字节相同"
+    "（步数参数被忽略）。v4.3.0 起步数写死 8，界面与后端都不再提供无效的步数选项。"
+)
+WANGP_LORA_SUBDIR = "minimax_h3"
+WANGP_LORA_SUBDIR_TOKENS = ("minimax_h3", "minimax h3", "minimax-h3", "fasth3", "omni", "h3")
+
+
+def is_fasth3_omni_model(model_type: str | None) -> bool:
+    """FastH3-Omni 系（minimax_h3_fasth3_omni / *omni* pruned）判定。"""
+    low = str(model_type or "").lower()
+    return "fasth3" in low or "omni" in low
+
+
+def wangp_lora_subdir(model_type: str | None) -> str:
+    """WanGP 某个模型家族的 LoRA 子目录名：minimax_h3 / fasth3_omni → ``minimax_h3``。"""
+    low = str(model_type or "").lower()
+    if any(tok in low for tok in WANGP_LORA_SUBDIR_TOKENS):
+        return WANGP_LORA_SUBDIR
+    return ""
+
+
+def resolve_wangp_lora_dir(config, model_type: str | None = None) -> Path:
+    """WanGP LoRA 目录：minimax_h3 / fasth3_omni 默认指向 ``loras/minimax_h3/``。"""
+    explicit = config.get("paths.loras_dir", "") if config is not None else ""
+    root = Path(explicit) if explicit else (Path(config.get("paths.models_root", "")) / "loras")
+    sub = wangp_lora_subdir(model_type)
+    return root / sub if sub else root
+
+
+def normalize_wangp_loras(loras: list | None) -> list[dict[str, Any]]:
+    """把视频 LoRA 列表统一成 ``[{'name', 'strength'}]``。
+
+    - 名字去掉误填的 ``loras/`` / ``loras/minimax_h3/`` 前缀（WanGP 在模型自己的 LoRA 目录下解析）；
+    - 未给权重时：BUNNY Pure 2D Anime / Combat 用真机实测默认 0.6，其余 0.8；
+    - 只产出好的条目，保留原顺序去重。
+    """
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in loras or []:
+        if isinstance(item, str):
+            name, raw = item, None
+        elif isinstance(item, dict):
+            name = str(item.get("name") or item.get("lora") or "")
+            raw = item.get("strength", item.get("weight"))
+        else:
+            continue
+        name = str(name or "").strip().replace("\\", "/")
+        low = name.lower()
+        for pref in ("loras/minimax_h3/", "minimax_h3/", "loras/"):
+            if low.startswith(pref):
+                name = name[len(pref):]
+                break
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        if raw is None or raw == "":
+            try:
+                from .v43_presets import default_video_lora_weight
+
+                w = default_video_lora_weight(name)
+            except Exception:
+                w = None
+            raw = 0.8 if w is None else w
+        try:
+            strength = round(max(0.0, min(2.0, float(raw))), 3)
+        except (TypeError, ValueError):
+            strength = 0.8
+        out.append({"name": name, "strength": strength})
+    return out
+
+
+def loras_multipliers_string(loras: list[dict[str, Any]]) -> str:
+    """WanGP ``loras_multipliers``：空格分隔的权重字符串（保持字符串类型）。"""
+    return " ".join(f"{float(it.get('strength', 0.8)):g}" for it in loras or [])
+
 
 def is_ref2va_model(model_type: str | None) -> bool:
     """v4.1.0：Ref2VA 系模型名判定（大小写不敏感）。
@@ -96,15 +178,26 @@ def build_settings(
     ref_images: list[str] | None = None,
     image_prompt_type: str | None = None,
     video_prompt_type: str | None = None,
+    loras: list | None = None,
+    activated_loras: list | None = None,
+    loras_multipliers: str | None = None,
     extra: dict | None = None,
 ) -> dict:
-    """按 docs/SETTINGS.md 构造 WanGP settings JSON。"""
+    """按 docs/SETTINGS.md 构造 WanGP settings JSON。
+
+    v4.3.0 真机修正：
+    - FastH3-Omni 系步数写死 8（传进来的 steps 被忽略，不再产生假步数）；
+    - 视频 LoRA 写入 ``activated_loras`` + ``loras_multipliers``（不是 ``loras``）。
+    """
+    steps_i = int(steps)
+    if is_fasth3_omni_model(model_type):
+        steps_i = FASTH3_OMNI_FIXED_STEPS
     settings: dict[str, Any] = {
         "model_type": model_type,
         "prompt": prompt,
         "resolution": resolution,
         "video_length": frames,
-        "num_inference_steps": int(steps),
+        "num_inference_steps": steps_i,
         "force_fps": str(fps) if fps not in ("auto", "source", "control") else str(fps),
     }
     if seed is not None:
@@ -131,9 +224,22 @@ def build_settings(
         settings["video_prompt_type"] = video_prompt_type or "I"
     elif video_prompt_type:
         settings["video_prompt_type"] = video_prompt_type
+    norm_loras = normalize_wangp_loras(list(loras or []) + list(activated_loras or []))
+    if norm_loras:
+        settings["activated_loras"] = [it["name"] for it in norm_loras]
+        settings["loras_multipliers"] = loras_multipliers if loras_multipliers not in (None, "") else loras_multipliers_string(norm_loras)
     if low_vram:
         settings["_low_vram"] = True  # 内部标记，由 build_cli_args 转成低显存启动参数
     if extra:
+        extra = dict(extra)
+        if "loras" in extra:
+            # 防呆：WanGP 没有 loras 字段（会报 missing）——自动改写成 activated_loras + loras_multipliers
+            raw_extra_loras = extra.pop("loras")
+            if raw_extra_loras and "activated_loras" not in extra and "activated_loras" not in settings:
+                norm_extra = normalize_wangp_loras(raw_extra_loras)
+                if norm_extra:
+                    settings["activated_loras"] = [it["name"] for it in norm_extra]
+                    settings["loras_multipliers"] = loras_multipliers_string(norm_extra)
         settings.update(extra)
     return settings
 

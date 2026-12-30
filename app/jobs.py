@@ -24,7 +24,18 @@ from .prompt_tools import apply_prompt_pipeline
 from .processes import resolve_service_python
 from .templates import auto_tune_for_checkpoint, effective_params, get_aspect, get_template, required_model_files, template_model_family
 from .vram import GpuMonitor
-from .wangp_client import WangPClient, WanGPResult, build_settings, error_tail, format_failure_detail, is_ref2va_model
+from .wangp_client import (
+    FASTH3_OMNI_FIXED_STEPS,
+    WangPClient,
+    WanGPResult,
+    build_settings,
+    error_tail,
+    format_failure_detail,
+    is_fasth3_omni_model,
+    is_ref2va_model,
+    normalize_wangp_loras,
+    resolve_wangp_lora_dir,
+)
 from .wangp_features import detect_wangp_version, draft_params, normalize_profile, refine_params, resolve_video_feature_plan
 from .workflows import (
     detect_flux_clip_type,
@@ -911,6 +922,16 @@ class JobManager:
                 # 2× 细化：把草稿档升到正式档（默认 2× 草稿分辨率，封顶 1280×720）
                 rp = refine_params({"resolution": resolution, "width": w, "height": h, "frames": frames, "steps": steps})
                 resolution, w, h, frames, steps = rp["resolution"], rp["width"], rp["height"], rp["frames"], rp["steps"]
+            # v4.3.0：FastH3-Omni pruned 固定 8 步蒸馏（16 步实测无效）→ 后端写死 8 步
+            steps_locked = is_fasth3_omni_model(model_type)
+            steps_requested = steps
+            if steps_locked:
+                steps = FASTH3_OMNI_FIXED_STEPS
+            # v4.3.0：视频 LoRA 走 activated_loras（不是 loras）；默认目录 loras/minimax_h3/
+            raw_loras = req.get("activated_loras")
+            if not raw_loras:
+                raw_loras = req.get("loras")
+            video_loras = normalize_wangp_loras(raw_loras if isinstance(raw_loras, list) else None)
             seed = req.get("seed")
             prompt = (req.get("prompt") or "").strip()
             if not prompt:
@@ -966,8 +987,26 @@ class JobManager:
                     job.changes.append(d)
             for hnt in feature_plan.get("hints") or []:
                 job.changes.append(f"建议在 WanGP 界面设置：{hnt['title']} → {hnt['where']}（需 WanGP v{hnt['min_version']}+，未验证等本机实测）")
-            params: dict[str, Any] = {"resolution": resolution, "width": w, "height": h, "frames": frames, "steps": steps, "low_vram": bool(req.get("low_vram", False)), "low_vram_level": 0, "profile": feature_plan.get("profile"), "draft": draft, "refine_2x": refine_2x}
-            job.params = {"mode": mode, "model_type": model_type, "seed": seed, "prompt": prompt, "params": params, "feature_plan": feature_plan, "draft": draft, "refine_2x": refine_2x}
+            params: dict[str, Any] = {
+                "resolution": resolution,
+                "width": w,
+                "height": h,
+                "frames": frames,
+                "steps": steps,
+                "steps_locked": steps_locked,
+                "low_vram": bool(req.get("low_vram", False)),
+                "low_vram_level": 0,
+                "profile": feature_plan.get("profile"),
+                "draft": draft,
+                "refine_2x": refine_2x,
+                "activated_loras": [dict(it) for it in video_loras],
+            }
+            job.params = {"mode": mode, "model_type": model_type, "seed": seed, "prompt": prompt, "params": params, "feature_plan": feature_plan, "draft": draft, "refine_2x": refine_2x, "steps_locked": steps_locked, "steps_requested": steps_requested, "activated_loras": [dict(it) for it in video_loras]}
+            if steps_locked and steps_requested != FASTH3_OMNI_FIXED_STEPS:
+                job.changes.append(f"FastH3-Omni pruned 步数写死 {FASTH3_OMNI_FIXED_STEPS} 步（固定 8 步蒸馏；收到 {steps_requested} 步已忽略）")
+            if video_loras:
+                lora_txt = "、".join(f"{it['name']}@{it['strength']:g}" for it in video_loras)
+                job.changes.append(f"WanGP 视频 LoRA（activated_loras）：{lora_txt}；默认目录 {resolve_wangp_lora_dir(self.config, model_type)}")
             if wc_exp:
                 job.params["wildcard"] = {k: wc_exp.get(k) for k in ("mode", "seed", "index", "source", "results", "unresolved")}
 
@@ -1006,6 +1045,7 @@ class JobManager:
                     ref_images=ref_paths or None,
                     image_prompt_type=req.get("image_prompt_type"),
                     video_prompt_type=req.get("video_prompt_type") or ("I" if ref_paths else None),
+                    activated_loras=cur.get("activated_loras") or None,
                 )
 
                 def on_prog(ev: dict) -> None:
@@ -1097,6 +1137,8 @@ class JobManager:
                 "feature_plan": feature_plan,
                 "draft": draft,
                 "refine_2x": refine_2x,
+                "steps_locked": steps_locked,
+                "activated_loras": [dict(it) for it in video_loras],
                 "note": "未验证，等本机实测：WanGP CLI(--process settings.json) 路径需本机核对",
             }
             saved = self.gallery.save_outputs("video", files, record)

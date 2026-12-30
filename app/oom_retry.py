@@ -81,11 +81,14 @@ def build_retry_ladder(params: dict, kind: str) -> list[RetryAdjustment]:
         except Exception:
             pass
     if not changes2:
-        # 已经很小：这一步改为减步数
+        # 已经很小：这一步改为减步数（若步数已锁定，如 FastH3-Omni 固定 8 步，则只开低显存）
         st = int(p2.get("steps") or 20)
-        nst = max(4, int(st * 0.7))
-        p2["steps"] = nst
-        changes2.append(f"分辨率已是下限，改为步数 {st} → {nst}")
+        if p2.get("steps_locked"):
+            changes2.append("分辨率已是下限；步数已锁定（FastH3-Omni 固定 8 步蒸馏），不降步数")
+        else:
+            nst = max(4, int(st * 0.7))
+            p2["steps"] = nst
+            changes2.append(f"分辨率已是下限，改为步数 {st} → {nst}")
     ladder.append(RetryAdjustment(2, changes2, p2))
 
     # ③ 减帧数 / 步数
@@ -102,7 +105,9 @@ def build_retry_ladder(params: dict, kind: str) -> list[RetryAdjustment]:
                 p3["frames"] = nf
                 changes3.append(f"视频帧数 {fr} → {nf}（时长缩短约 40%）")
         nst = max(4, int(st * 0.75))
-        if nst != st:
+        if p3.get("steps_locked"):
+            changes3.append("步数已锁定（FastH3-Omni 固定 8 步蒸馏），不降步数")
+        elif nst != st:
             p3["steps"] = nst
             changes3.append(f"采样步数 {st} → {nst}")
         p3["low_vram_level"] = max(int(p3.get("low_vram_level") or 0), 2)

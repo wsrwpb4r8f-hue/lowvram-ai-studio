@@ -163,6 +163,7 @@
               </select>
             </label>
             <label>步数 <input id="vidSteps" type="number" value="8" /></label>
+            <span class="hint" id="vidStepsHint">FastH3-Omni pruned 固定 8 步蒸馏（真机实测 16 步无效、写死 8）；其他 H3 模型默认 8 步可改</span>
             <label>种子 <input id="vidSeed" type="number" placeholder="留空随机" /></label>
             <label>通配符 <select id="vidWildcardMode">
               <option value="off">关闭</option>
@@ -211,7 +212,7 @@
           <div class="hint" id="vidStats"></div>
           <details class="adv">
             <summary>模型与许可证</summary>
-            <div class="hint">模型：MiniMax H3 FL2VA Pruned（model_type: minimax_h3_fl2va_pruned，WanGP 管理下载）。许可：MiniMax H3 Community License Agreement（地域条款以模型卡为准）。显存：5 秒约 5–6GB、15 秒 832×480 约 8–9GB。爆显存自动重试：① --profile 4.5 ② 降分辨率 ③ 减帧数/步数 + --profile 5。</div>
+            <div class="hint">模型：MiniMax H3 FL2VA Pruned（model_type: minimax_h3_fl2va_pruned，WanGP 管理下载）。许可：MiniMax H3 Community License Agreement（地域条款以模型卡为准）。显存：5 秒约 5–6GB、15 秒 832×480 约 8–9GB。爆显存自动重试：① --profile 4.5 ② 降分辨率 ③ 减帧数/步数 + --profile 5。<br />🎙️ WanGP 视频 LoRA：必须放 <code>loras/minimax_h3/</code> 子目录（放根目录报 missing），settings 字段名 <code>activated_loras</code>（不是 <code>loras</code>）；真机实测默认权重 BUNNY Pure 2D Anime 0.6、Combat 0.6。</div>
           </details>
         </div>
         <div class="card">
@@ -255,6 +256,7 @@
               <button class="btn small ghost" data-svc="wangp" data-act="stop">停止当前任务</button>
             </div>
             <div class="hint">WanGP 不常驻网页：生视频时在工作台内以独立子进程运行；本工作台未嵌入 WanGP 网页界面。</div>
+            <div class="hint">🧊 缓存/临时路径强制纯英文（如 <code>E:\lowvram-studio\cache\triton</code>）：2026-12-30 真机实测，<code>TRITON_CACHE_DIR</code> 指向中文路径时 SSH 会话编码会让 WanGP 整个崩溃；改 <code>E:\muse\triton-cache</code> 后正常。启动脚本与后端都会自动改派纯英文路径。</div>
           </div>
           <h2>显存互斥记录</h2>
           <ul id="mutexHistory" class="changes"></ul>
@@ -376,6 +378,7 @@
             <label>视频模型 <select id="sbVideoModel"><option value="minimax_h3_fl2va_pruned">MiniMax H3 FL2VA Pruned（首帧图生视频）</option><option value="minimax_h3_ref2va_pruned">MiniMax H3 Ref2VA Pruned（参考图保角色，需参考图）</option><option value="minimax_h3_fasth3_omni">MiniMax H3 FastH3-Omni（Ref2VA，8GB 实测）</option></select></label>
             <label>分辨率 <select id="sbResolution"><option value="832x480">832×480（8GB 推荐）</option><option value="640x384">640×384（最省）</option><option value="1280x720">1280×720（很紧）</option></select></label>
             <label>步数 <input id="sbSteps" type="number" value="8" min="1" max="50" style="width:70px" /></label>
+            <span class="hint" id="sbStepsHint"></span>
             <label>通配符 <select id="sbWildcardMode"><option value="off">关闭</option><option value="random">随机（按镜头种子）</option><option value="sequential">顺序（按镜头序号）</option><option value="cartesian">笛卡尔</option></select></label>
             <label class="check"><input type="checkbox" id="sbDraft" /> 草稿快速预览</label>
           </div>
@@ -413,13 +416,14 @@
     <section id="tab-oneclick" class="tab">
       <div class="card">
         <h2>⚡ 首帧抄运镜（FastH3-Omni · 一键出片）</h2>
-        <div class="hint">选一张首帧图 + 一张运镜卡片 → 一键出片。模型固定 <b>minimax_h3_fasth3_omni</b>（Ref2VA：<code>image_refs</code> + <code>video_prompt_type="I"</code>），默认 <b>profile 4</b> / 832×480 / 8 步（RTX 5070 8GB 实测档）。走原有生视频任务队列（显存互斥、OOM 重试、WanGP CLI 完全不变）。</div>
+        <div class="hint">选一张首帧图 + 一张运镜卡片 → 一键出片。模型固定 <b>minimax_h3_fasth3_omni</b>（Ref2VA：<code>image_refs</code> + <code>video_prompt_type="I"</code>），默认 <b>profile 4</b> / 832×480 / <b>步数锁定 8 步</b>（2026-12-30 真机实测：FastH3-Omni pruned 固定 8 步蒸馏，16 步 denoising 仍 8/8、中间帧逐字节相同，步数参数无效）。走原有生视频任务队列（显存互斥、OOM 重试、WanGP CLI 完全不变）。</div>
         <div id="ocCameraCards" class="style-grid"></div>
         <div class="row wrap">
           <label>强度 <select id="ocIntensity"><option value="">跟随卡片默认</option><option value="subtle">轻柔</option><option value="medium">适中</option><option value="strong">强烈</option></select></label>
           <label>时长 <select id="ocDuration"><option value="">跟随卡片推荐</option><option value="4">≈3.4 秒（81 帧）</option><option value="5">≈5 秒（124 帧）</option><option value="8">≈10 秒（241 帧，偏紧）</option></select></label>
           <label>分辨率 <select id="ocResolution"><option value="832x480">832×480（8GB 推荐）</option><option value="640x384">640×384（最省）</option><option value="480x832">480×832（竖屏，未验证）</option></select></label>
-          <label>步数 <input id="ocSteps" type="number" value="8" min="1" max="50" style="width:70px" /></label>
+          <label>步数</label>
+          <span class="hint" id="ocStepsLocked">🔒 锁定 8 步（FastH3-Omni pruned 固定 8 步蒸馏；真机 16 步实测 denoising 仍 8/8、中间帧逐字节相同，步数参数无效，已不提供步数选项）</span>
           <label>种子 <input id="ocSeed" type="number" placeholder="留空随机" style="width:110px" /></label>
         </div>
         <div class="row wrap">
@@ -481,7 +485,7 @@
           <label class="check"><input type="checkbox" id="loraFav" /> 只看收藏</label>
           <span class="hint" id="loraDir"></span>
         </div>
-        <div class="hint">只读：绝不移动/删除/改名/覆盖你的文件；收藏/分类/推荐权重存在工作台数据目录。触发词来自 .civitai.info → A1111 .json → safetensors 头部。</div>
+        <div class="hint">只读：绝不移动/删除/改名/覆盖你的文件；收藏/分类/推荐权重存在工作台数据目录。触发词来自 .civitai.info → A1111 .json → safetensors 头部。<br />🎬 视频 LoRA（WanGP / minimax_h3 / fasth3_omni）：文件必须放 <code>loras/minimax_h3/</code> 子目录（放 <code>loras/</code> 根目录会报 missing），调用字段名是 <code>activated_loras</code>（不是 <code>loras</code>）；真机实测默认权重：BUNNY Pure 2D Anime 0.6、Combat 0.6。</div>
         <div id="loraStackBox" class="card inner">
           <h2>Multi-LoRA 叠加（当前生图用）</h2>
           <div id="loraStackList" class="hint">还没有选择 LoRA。在下方卡片点「加入叠加」。</div>

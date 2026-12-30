@@ -1,14 +1,25 @@
-"""v4.3.0 新模型链路预设（骨架版）——所有未真机跑通的数值一律标「待本机实测」。
+"""v4.3.0 新模型链路预设 —— 已回填 2026-12-30 晚 RTX 5070 Laptop 8GB 真机实测（#105）。
 
-诚实口径（与「跑」群 #55 对齐，2026-12-30）：
-- Qwen-Image-Edit-2511：节点链/参数按 docs.comfy.org（2026-12-24）与 comfy.org 模板核实，
-  **尚未在宝宝电脑（RTX 5070 8GB）的 ComfyUI 跑通**，节点名与步数等神里绫华真机确认。
-- SeedVR2 3B：ComfyUI v0.28+ 原生节点（官方模板核实），主模/VAE 字节校验与真机实测未回。
-- RIFE v4.26：单文件 rife4.26.pkl + SHA-256 作为校验参考常量，待真机字节校验与实测。
-- Qwen3-TTS 1.7B-CustomVoice：Windows 8GB 固定 bfloat16 + sdpa（免编译 flash-attn），
-  只有 1.7B 支持 instruct 情绪指令（0.6B 会忽略）；原生 24kHz 单声道，混音统一升到 48kHz + loudnorm -16 LUFS。
-- 以下默认值仍是**占位**（unverified_preset / 待本机实测），绝不写成实测结论：
-  flux3 默认步数、FastH3-Omni 8 vs 16 步、BUNNY/Combat LoRA 权重。
+诚实口径（`seed=42`, `832×480`, 5s，同帧同种子）：
+- 已定稿（`verified_real_device`）：
+  - FastH3-Omni pruned 步数**写死 8**：16 步实测 denoising 仍为 8/8，中间帧与 8 步逐字节相同
+    （固定 8 步蒸馏，步数参数被忽略）→ UI/后端都不再暴露无效的假步数选项；
+  - BUNNY Pure 2D Anime 默认权重 0.6（237.1s vs 0 权重 261.5s，更干净平涂、线条更稳）；
+  - Combat 默认权重 0.6（340.0s vs 0 权重 422.1s，动作接触更实、更动态）；
+  - WanGP LoRA 必须放 `loras/minimax_h3/` 子目录，settings 字段名是 `activated_loras`（不是 `loras`）；
+  - 下载校验：RIFE v4.26 24,636,301 bytes + SHA-256 完全一致；SeedVR2 3B 去掉 `split_files/`
+    前缀后下载成功，主模 3,458,259,704 bytes（SHA-256 前缀 c3dec8bc…a157）、VAE 501,324,814 bytes
+    （SHA-256 前缀 20678548…2ca1，完整哈希待补核）；
+  - 缓存路径强制纯英文：TRITON_CACHE_DIR 指向中文路径时，SSH 会话编码会把 WanGP 弄挂；
+    `E:\\muse\\triton-cache` 实测正常 → 工作台统一兜底到 `E:\\lowvram-studio\\cache\\triton`。
+- 仍未完成（诚实保留 `pending_real_device_test`）：
+  - Qwen-Image-Edit-2511：2026-12-30 实测补装 GGUF 包后节点正常、工作流已提交，显存冲到 7.4GB，
+    约 160 秒时电脑断连（疑似驱动/内存顶崩，pagefile 待重启生效），结果未确认，不算通过；
+    重测建议：推荐先降分辨率 + 开 lowvram 待重测；
+  - Kokoro v1.1-zh：未安装、未实测；
+  - SeedVR2 3B / RIFE v4.26：下载字节与哈希（前缀/完整）已真机核验，但放大/补帧效果尚未回传；
+  - Qwen3-TTS 1.7B-CustomVoice：真机权重推理与串行切换时序仍待本机实测。
+- flux3 默认步数（16 步）仍是占位（`unverified_preset`），未写死为实测结论。
 """
 from __future__ import annotations
 
@@ -17,18 +28,127 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+from .wangp_client import FASTH3_OMNI_FIXED_STEPS, is_fasth3_omni_model  # noqa: F401  (re-export)
+
 SCHEMA = "lowvram-v43-presets/4.3"
 UNVERIFIED_PRESET = "unverified_preset"
 PENDING_REAL_DEVICE_TEST = "pending_real_device_test"
+VERIFIED_REAL_DEVICE = "verified_real_device"
+REAL_DEVICE_DATE = "2026-12-30"
+REAL_DEVICE_LABEL = "RTX 5070 Laptop 8GB（seed=42, 832×480, 5s, 同帧同种子）"
 
 LOUDNORM_FILTER = "loudnorm=I=-16:TP=-1.5:LRA=11"
 MIX_SAMPLE_RATE = 48000
 TTS_NATIVE_SAMPLE_RATE = 24000
 
 # ============================================================
-# 1) Qwen-Image-Edit-2511（改图）
+# 0) 2026-12-30 真机实测已定稿的默认参数（verified_real_device）
 # ============================================================
-QWEN_EDIT_2511_DEFAULT_STEPS = 28  # 保守取值（官方原版 20–40 步区间内），待真机实测
+FASTH3_OMNI_STEPS_NOTE = (
+    "FastH3-Omni pruned 是固定 8 步蒸馏：真机 16 步实测 denoising 仍是 8/8，中间帧与 8 步逐字节相同"
+    "（步数参数被忽略）。v4.3.0 起步数写死 8，界面与后端都不再提供无效的步数选项。"
+)
+FASTH3_OMNI_STEPS: dict[str, Any] = {
+    "key": "fasth3_omni_steps",
+    "scope": "oneclick.camera + storyboard + jobs.video",
+    "label": "FastH3-Omni pruned 采样步数（锁定）",
+    "value": FASTH3_OMNI_FIXED_STEPS,
+    "locked": True,
+    "candidates": [8, 16],
+    "status": VERIFIED_REAL_DEVICE,
+    "real_device": {
+        "date": REAL_DEVICE_DATE,
+        "device": REAL_DEVICE_LABEL,
+        "finding": "16 步日志实测 denoising 仍为 8/8，中间帧与 8 步逐字节相同 → 固定 8 步蒸馏，步数参数被忽略",
+    },
+    "note": FASTH3_OMNI_STEPS_NOTE,
+}
+
+BUNNY_LORA_DEFAULT_WEIGHT = 0.6
+COMBAT_LORA_DEFAULT_WEIGHT = 0.6
+VIDEO_LORA_SUBDIR = "minimax_h3"
+
+VIDEO_LORA_DEFAULTS: list[dict[str, Any]] = [
+    {
+        "id": "bunny_pure_2d_anime",
+        "name": "BUNNY Pure 2D Anime",
+        "match_tokens": ["bunny"],
+        "default_weight": BUNNY_LORA_DEFAULT_WEIGHT,
+        "status": VERIFIED_REAL_DEVICE,
+        "real_device": {
+            "date": REAL_DEVICE_DATE,
+            "device": REAL_DEVICE_LABEL,
+            "weight_0_seconds": 261.5,
+            "weight_06_seconds": 237.1,
+            "finding": "0.6 画面更干净平涂、线条更稳；0 也已经是动漫风 → 默认 0.6",
+        },
+        "folder": f"loras/{VIDEO_LORA_SUBDIR}/",
+        "settings_field": "activated_loras",
+    },
+    {
+        "id": "combat",
+        "name": "Combat",
+        "match_tokens": ["combat"],
+        "default_weight": COMBAT_LORA_DEFAULT_WEIGHT,
+        "status": VERIFIED_REAL_DEVICE,
+        "real_device": {
+            "date": REAL_DEVICE_DATE,
+            "device": REAL_DEVICE_LABEL,
+            "weight_0_seconds": 422.1,
+            "weight_06_seconds": 340.0,
+            "finding": "0.6 动作接触更实、更动态 → 默认 0.6",
+        },
+        "folder": f"loras/{VIDEO_LORA_SUBDIR}/",
+        "settings_field": "activated_loras",
+    },
+]
+
+VERIFIED_PRESETS: list[dict[str, Any]] = [
+    copy.deepcopy(FASTH3_OMNI_STEPS),
+    {
+        "key": "bunny_lora_strength",
+        "scope": "lora.video",
+        "label": "BUNNY Pure 2D Anime LoRA 默认权重（0 vs 0.6 已对照）",
+        "value": BUNNY_LORA_DEFAULT_WEIGHT,
+        "candidates": [0.0, 0.6],
+        "status": VERIFIED_REAL_DEVICE,
+        "real_device": copy.deepcopy(VIDEO_LORA_DEFAULTS[0]["real_device"]),
+        "note": "真机对照：0 权重 261.5s / 0.6 权重 237.1s；0.6 更干净平涂、线条更稳 → 默认 0.6（verified_real_device）。",
+    },
+    {
+        "key": "combat_lora_strength",
+        "scope": "lora.video",
+        "label": "Combat 打斗 LoRA 默认权重（0 vs 0.6 已对照）",
+        "value": COMBAT_LORA_DEFAULT_WEIGHT,
+        "candidates": [0.0, 0.6],
+        "status": VERIFIED_REAL_DEVICE,
+        "real_device": copy.deepcopy(VIDEO_LORA_DEFAULTS[1]["real_device"]),
+        "note": "真机对照：0 权重 422.1s / 0.6 权重 340.0s；0.6 动作接触更实、更动态 → 默认 0.6（verified_real_device）。",
+    },
+]
+
+
+def find_video_lora_default(name: str) -> dict[str, Any] | None:
+    """按 LoRA 文件名/名字匹配已实测的默认权重条目（BUNNY / Combat）。"""
+    low = str(name or "").replace("\\", "/").lower()
+    if not low:
+        return None
+    for entry in VIDEO_LORA_DEFAULTS:
+        if any(tok in low for tok in entry["match_tokens"]):
+            return copy.deepcopy(entry)
+    return None
+
+
+def default_video_lora_weight(name: str) -> float | None:
+    """已定稿的视频 LoRA 默认权重（BUNNY Pure 2D Anime / Combat → 0.6）；其他返回 None。"""
+    entry = find_video_lora_default(name)
+    return float(entry["default_weight"]) if entry else None
+
+
+# ============================================================
+# 1) Qwen-Image-Edit-2511（改图）—— 真机首次尝试断连，仍待重测
+# ============================================================
+QWEN_EDIT_2511_DEFAULT_STEPS = 28  # 保守取值（官方原版 20–40 步区间内），真机首次尝试未跑完
 QWEN_EDIT_2511_DEFAULT_CFG = 3.5  # 官方原版 CFG 3~4
 QWEN_EDIT_2511_SHIFT = 3.1
 QWEN_EDIT_2511_CFGNORM_STRENGTH = 1.0
@@ -39,8 +159,29 @@ QWEN_IMAGE_EDIT_2511: dict[str, Any] = {
     "name": "Qwen-Image-Edit-2511（GGUF Q4_K_M 改图，Apache-2.0）",
     "license": "Apache-2.0",
     "status": PENDING_REAL_DEVICE_TEST,
-    "unverified_note": "节点链按 2026-12-24 官方文档与 comfy.org 模板核实；尚未在真机 ComfyUI 跑通，节点名与步数等神里绫华实测后确认。",
+    "unverified_note": (
+        "2026-12-30 真机实测（待重测）：补装 gguf 包后节点正常、工作流已提交，显存冲到 7.4GB，"
+        "约 160 秒时电脑断连（疑似驱动/内存顶崩，pagefile 待重启生效），结果未确认，不算通过。"
+        "重测建议：推荐降分辨率 + 开 lowvram 待重测。"
+    ),
     "docs": "https://docs.comfy.org/tutorials/image/qwen/qwen-image-edit-2511",
+    "real_device_attempt": {
+        "date": REAL_DEVICE_DATE,
+        "device": REAL_DEVICE_LABEL,
+        "outcome": "disconnected",
+        "vram_peak_gb": 7.4,
+        "elapsed_s": 160,
+        "summary": (
+            "补装 gguf 包后节点正常、工作流已提交；显存冲到 7.4GB，约 160 秒时电脑连接断开"
+            "（疑似驱动/内存顶崩，pagefile 待重启生效），结果未确认，仍标 pending_real_device_test。"
+        ),
+    },
+    "recommended_retry": {
+        "low_vram": True,
+        "lower_resolution": True,
+        "steps_hint": "可先降到区间下限 20 步试跑",
+        "summary": "等电脑重启（pagefile 生效）后重测：推荐默认降分辨率 + 开 lowvram（低显存卸载）再跑，不要直接按 28 步 / 1MP 硬冲。",
+    },
     "files": [
         {
             "role": "unet",
@@ -96,11 +237,15 @@ QWEN_IMAGE_EDIT_2511: dict[str, Any] = {
         "cfg_range": [3.0, 4.0],
         "sampler": "euler",
         "scheduler": "simple",
+        "recommended_low_vram": True,
+        "recommended_lower_resolution": True,
+        "recommended_retry_status": PENDING_REAL_DEVICE_TEST,
     },
     "gotchas": [
         "正/负 TextEncodeQwenImageEditPlus 都必须经过 FluxKontextMultiReferenceLatentMethod(index_timestep_zero)，否则容易串角色/串图。",
         "原版（不装 4 步 Lightning LoRA）20–40 步、CFG 3~4、euler + simple；严禁误留 CFG 1 或 7 以上（7–8 必烧图过曝）。",
         "ImageScaleToTotalPixels 用 lanczos 缩到 1MP 控显存；参考图最多 3 张（image1/2/3）。",
+        "2026-12-30 真机实测：显存冲到 7.4GB、约 160 秒时电脑断连（疑似驱动/内存顶崩，pagefile 待重启生效），结果未确认；重测请先降分辨率 + 开 lowvram（推荐默认）。",
     ],
 }
 
@@ -132,7 +277,7 @@ def validate_qwen_edit_cfg(cfg: float | None) -> float:
 
 
 # ============================================================
-# 2) SeedVR2 3B 原生放大（ComfyUI v0.28+）
+# 2) SeedVR2 3B 原生放大（ComfyUI v0.28+）—— 下载已真机校验（完整哈希待补核）
 # ============================================================
 SEEDVR2_TILE_SIZE = 512
 SEEDVR2_TILE_OVERLAP = 128
@@ -142,19 +287,47 @@ SEEDVR2_COLOR_CORRECTION_DEFAULT = "lab"
 SEEDVR2_COLOR_CORRECTION_ALLOWED = ("lab", "wavelet")
 SEEDVR2_COLOR_CORRECTION_FORBIDDEN = ("none",)
 
+# 2026-12-30 真机实测：带 split_files/ 前缀的旧路径 404；正确路径不带 split_files/ 前缀。
+SEEDVR2_REPO_ID = "Comfy-Org/SeedVR2"
+SEEDVR2_UNET_SIZE_BYTES = 3_458_259_704
+SEEDVR2_VAE_SIZE_BYTES = 501_324_814
+SEEDVR2_UNET_SHA256_PREFIX = "c3dec8bc"
+SEEDVR2_UNET_SHA256_SUFFIX = "a157"
+SEEDVR2_VAE_SHA256_PREFIX = "20678548"
+SEEDVR2_VAE_SHA256_SUFFIX = "2ca1"
+SEEDVR2_UNET_DOWNLOAD_PATH = f"{SEEDVR2_REPO_ID}/resolve/main/diffusion_models/seedvr2_3b_int8_convrot.safetensors"
+SEEDVR2_VAE_DOWNLOAD_PATH = f"{SEEDVR2_REPO_ID}/resolve/main/vae/seedvr2_ema_vae_fp16.safetensors"
+
 SEEDVR2_3B: dict[str, Any] = {
     "id": "seedvr2_3b",
     "name": "SeedVR2 3B 原生视频放大（ComfyUI v0.28+ 内置节点）",
     "license": "Apache-2.0",
     "status": PENDING_REAL_DEVICE_TEST,
-    "unverified_note": "原生节点与官方模板参数已核实；SeedVR2 3B 主模/VAE 重下后的字节校验与真机实测尚未回，待神里绫华确认。",
+    "download_status": VERIFIED_REAL_DEVICE,
+    "unverified_note": (
+        "2026-12-30 真机：去掉 split_files/ 前缀后下载成功（旧路径 404），主模/VAE 字节数精确核对、"
+        "SHA-256 前缀已核（完整哈希待补核）；3B 放大的真机出片效果尚未回传，整体仍标 pending_real_device_test。"
+    ),
     "docs": "https://docs.comfy.org/tutorials/utility/seedvr2",
+    "download_path_fix": {
+        "date": REAL_DEVICE_DATE,
+        "finding": "带 split_files/ 前缀的旧路径实测 404；正确路径无 split_files/ 前缀（Comfy-Org/SeedVR2/resolve/main/<folder>/<file>）",
+        "download_note": "真机单连接约 90KB/s，改 16 线程分片后约 30MB/s，130 秒下完。",
+    },
     "files": [
         {
             "role": "unet",
             "filename": "seedvr2_3b_int8_convrot.safetensors",
             "size_gb": 3.46,
+            "size_bytes": SEEDVR2_UNET_SIZE_BYTES,
             "folder": "ComfyUI/models/diffusion_models/",
+            "download_path": SEEDVR2_UNET_DOWNLOAD_PATH,
+            "download_url": f"{{hf}}/{SEEDVR2_UNET_DOWNLOAD_PATH}",
+            "sha256_prefix": SEEDVR2_UNET_SHA256_PREFIX,
+            "sha256_suffix": SEEDVR2_UNET_SHA256_SUFFIX,
+            "sha256_display": f"{SEEDVR2_UNET_SHA256_PREFIX}…{SEEDVR2_UNET_SHA256_SUFFIX}",
+            "hash_status": "prefix_only_full_pending",
+            "hash_note": "2026-12-30 真机实测：字节数 3,458,259,704 精确一致；SHA-256 前缀 c3dec8bc…a157 已核，完整哈希待补核。",
             "alternatives": [
                 {"filename": "seedvr2_3b_nvfp4.safetensors", "size_gb": 2.00, "note": "NVFP4 省显存备选（RTX 5070 Blackwell）"}
             ],
@@ -163,7 +336,15 @@ SEEDVR2_3B: dict[str, Any] = {
             "role": "vae",
             "filename": "seedvr2_ema_vae_fp16.safetensors",
             "size_gb": 0.501,
+            "size_bytes": SEEDVR2_VAE_SIZE_BYTES,
             "folder": "ComfyUI/models/vae/",
+            "download_path": SEEDVR2_VAE_DOWNLOAD_PATH,
+            "download_url": f"{{hf}}/{SEEDVR2_VAE_DOWNLOAD_PATH}",
+            "sha256_prefix": SEEDVR2_VAE_SHA256_PREFIX,
+            "sha256_suffix": SEEDVR2_VAE_SHA256_SUFFIX,
+            "sha256_display": f"{SEEDVR2_VAE_SHA256_PREFIX}…{SEEDVR2_VAE_SHA256_SUFFIX}",
+            "hash_status": "prefix_only_full_pending",
+            "hash_note": "2026-12-30 真机实测：字节数 501,324,814 精确一致；SHA-256 前缀 20678548…2ca1 已核，完整哈希待补核。",
         },
     ],
     "node_chain": [
@@ -201,6 +382,7 @@ SEEDVR2_3B: dict[str, Any] = {
         "8GB 防 OOM：VAE Encode/Decode (Tiled) 固定 tile_size=512, overlap=128；长视频用 Split SeedVR2 Latent 的 auto。",
         "手动切段时 frames_per_chunk 必须满足 4n+1（1/5/9/13/17/21…），否则节点直接报错。",
         "Post-Process SeedVR2 Output 的 color_correction_method 官方模板默认 none（会偏色），本工作台强制默认 lab（可选 wavelet），不得为 none。",
+        "下载路径不要带 split_files/ 前缀（真机实测 404）；正确路径：Comfy-Org/SeedVR2/resolve/main/diffusion_models/seedvr2_3b_int8_convrot.safetensors 与 .../vae/seedvr2_ema_vae_fp16.safetensors。",
     ],
 }
 
@@ -240,42 +422,106 @@ def seedvr2_chunk_inputs(mode: str = "auto", frames_per_chunk: Any = None) -> di
 
 
 # ============================================================
-# 3) RIFE v4.26 补帧
+# 3) RIFE v4.26 补帧 —— 下载字节 & SHA-256 已真机完整核验
 # ============================================================
 RIFE_V4_26_SHA256 = "45c7f74156704769dc9f85cfcaf8552e1e926f9399dcfa3a553dee88fac6f53f"
+RIFE_V4_26_SIZE_BYTES = 24_636_301
+RIFE_V4_26_DOWNLOAD_PATH = "DeepBeepMeep/Wan2.1/resolve/main/rife4.26.pkl"
 RIFE_V4_26: dict[str, Any] = {
     "id": "rife_v4_26",
     "name": "RIFE v4.26 补帧（24→48 fps）",
     "file": "rife4.26.pkl",
     "size_mb": 24.6,
+    "size_bytes": RIFE_V4_26_SIZE_BYTES,
     "sha256": RIFE_V4_26_SHA256,
-    "license": "以 WanGP 上游说明为准",
+    "download_path": RIFE_V4_26_DOWNLOAD_PATH,
+    "download_url": f"{{hf}}/{RIFE_V4_26_DOWNLOAD_PATH}",
+    "download_status": VERIFIED_REAL_DEVICE,
+    "checksum_verified_real_device": True,
+    "checksum_note": "2026-12-30 真机（E:\\muse\\downloads\\rife4.26.pkl）：24,636,301 bytes，SHA-256 45c7f741…f53f 与常量完全一致。",
+    "license": "MIT（WanGP 官方单文件）",
     "source": "WanGP 官方单文件 rife4.26.pkl",
     "status": PENDING_REAL_DEVICE_TEST,
-    "unverified_note": "SHA-256 仅作校验参考常量；待真机字节校验与 24→48 实测。",
+    "unverified_note": "下载字节数与 SHA-256 已真机完整核验；24→48 fps 的真机补帧效果尚未回传，仍待实测。",
 }
 
 
 def verify_rife_file(path: str | Path) -> dict[str, Any]:
-    """计算 rife4.26.pkl 实际 SHA-256 并与参考常量比对（只读，不改文件）。"""
+    """计算 rife4.26.pkl 实际 SHA-256 / 字节数并与真机核验常量比对（只读，不改文件）。"""
     p = Path(path)
     if not p.is_file():
-        return {"ok": False, "error": f"文件不存在：{p}", "expected": RIFE_V4_26_SHA256, "actual": "", "match": False, "unverified": True}
+        return {
+            "ok": False,
+            "error": f"文件不存在：{p}",
+            "expected": RIFE_V4_26_SHA256,
+            "expected_size_bytes": RIFE_V4_26_SIZE_BYTES,
+            "actual": "",
+            "match": False,
+            "size_match": False,
+            "unverified": True,
+        }
     h = hashlib.sha256()
     with p.open("rb") as f:
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
             h.update(chunk)
     actual = h.hexdigest()
+    size = p.stat().st_size
     match = actual == RIFE_V4_26_SHA256
+    size_match = size == RIFE_V4_26_SIZE_BYTES
     return {
-        "ok": match,
+        "ok": match and size_match,
         "path": str(p),
         "expected": RIFE_V4_26_SHA256,
         "actual": actual,
         "match": match,
-        "size_bytes": p.stat().st_size,
-        "note": "哈希匹配只代表文件字节一致；真机补帧效果仍待实测。",
+        "expected_size_bytes": RIFE_V4_26_SIZE_BYTES,
+        "size_bytes": size,
+        "size_match": size_match,
+        "note": "哈希/字节数匹配只代表文件与真机核验过的 rife4.26.pkl 一致；24→48 补帧效果仍待实测。",
         "unverified": True,
+    }
+
+
+def verify_seedvr2_file(path: str | Path, role: str = "unet") -> dict[str, Any]:
+    """核对 SeedVR2 3B 主模/VAE 的精确字节数与 SHA-256 前缀/后缀（完整哈希待补核）。
+
+    2026-12-30 真机回传的只有前缀 + 后缀，所以这里作前缀校验；完整 hash 仍标 prefix_only_full_pending。
+    """
+    files = {f["role"]: f for f in SEEDVR2_3B["files"]}
+    spec = files.get(role)
+    if spec is None:
+        raise ValueError(f"未知 SeedVR2 文件角色：{role}（只支持 {'/'.join(files)}）")
+    p = Path(path)
+    expected_size = int(spec["size_bytes"])
+    prefix = str(spec["sha256_prefix"])
+    suffix = str(spec["sha256_suffix"])
+    base = {
+        "role": role,
+        "expected_size_bytes": expected_size,
+        "expected_sha256_prefix": prefix,
+        "expected_sha256_suffix": suffix,
+        "hash_status": "prefix_only_full_pending",
+        "unverified": True,
+    }
+    if not p.is_file():
+        return {**base, "ok": False, "error": f"文件不存在：{p}", "size_match": False, "prefix_match": False, "actual_sha256": ""}
+    h = hashlib.sha256()
+    with p.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    actual = h.hexdigest()
+    size = p.stat().st_size
+    size_match = size == expected_size
+    prefix_match = actual.startswith(prefix.lower()) and actual.endswith(suffix.lower())
+    return {
+        **base,
+        "ok": size_match and prefix_match,
+        "path": str(p),
+        "size_bytes": size,
+        "size_match": size_match,
+        "actual_sha256": actual,
+        "prefix_match": prefix_match,
+        "note": "完整 SHA-256 待补核：这里只核对精确字节数与 8 位前缀 + 4 位后缀（与真机回传一致）。",
     }
 
 
@@ -320,6 +566,9 @@ KOKORO_V1_1_ZH: dict[str, Any] = {
     "native_audio": {"sample_rate": TTS_NATIVE_SAMPLE_RATE, "channels": 1},
     "mix": {"sample_rate": MIX_SAMPLE_RATE, "loudnorm": LOUDNORM_FILTER},
     "status": PENDING_REAL_DEVICE_TEST,
+    "installed": False,
+    "tested": False,
+    "unverified_note": "2026-12-30 真机：Kokoro 未安装、未实测（当晚没跑），仍标 pending_real_device_test。",
 }
 
 
@@ -330,7 +579,7 @@ def instruct_supported_by(model: str) -> bool:
 
 
 # ============================================================
-# 5) 待真机填报的占位预设（绝不写假数据）
+# 5) 待真机填报的占位预设（绝不写假数据）—— 仅 flux3 默认步数仍未定稿
 # ============================================================
 PENDING_PRESETS: list[dict[str, Any]] = [
     {
@@ -341,33 +590,6 @@ PENDING_PRESETS: list[dict[str, Any]] = [
         "candidates": [8, 16],
         "status": UNVERIFIED_PRESET,
         "note": "占位值，待本机实测：flux3 步数（8 vs 16）对照数据未出；未写死为实测结论。",
-    },
-    {
-        "key": "fasth3_omni_steps",
-        "scope": "oneclick.camera",
-        "label": "FastH3-Omni 默认步数（8 vs 16 步）",
-        "current_placeholder": 8,
-        "candidates": [8, 16],
-        "status": UNVERIFIED_PRESET,
-        "note": "占位值，待本机实测：8 vs 16 步成组对照数据未出。",
-    },
-    {
-        "key": "bunny_lora_strength",
-        "scope": "lora",
-        "label": "BUNNY 2D Anime LoRA 默认权重（0 vs 0.6）",
-        "current_placeholder": None,
-        "candidates": [0.0, 0.6],
-        "status": UNVERIFIED_PRESET,
-        "note": "占位留空；0 vs 0.6 对照数据未出，待本机实测。",
-    },
-    {
-        "key": "combat_lora_strength",
-        "scope": "lora",
-        "label": "Combat 打斗 LoRA 默认权重（0 vs 0.6）",
-        "current_placeholder": None,
-        "candidates": [0.0, 0.6],
-        "status": UNVERIFIED_PRESET,
-        "note": "占位留空；0 vs 0.6 对照数据未出，待本机实测。",
     },
 ]
 
@@ -383,6 +605,11 @@ def overview() -> dict[str, Any]:
             "qwen3_tts_1_7b_customvoice": QWEN3_TTS_17B_CUSTOMVOICE,
             "kokoro_v1_1_zh": KOKORO_V1_1_ZH,
             "pending_presets": PENDING_PRESETS,
+            "verified_presets": VERIFIED_PRESETS,
+            "video_lora_defaults": VIDEO_LORA_DEFAULTS,
+            "video_lora_folder": f"loras/{VIDEO_LORA_SUBDIR}/",
+            "video_lora_settings_field": "activated_loras",
+            "real_device_date": REAL_DEVICE_DATE,
             "unverified": True,
         }
     )

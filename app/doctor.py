@@ -672,6 +672,26 @@ def run_checks(config, probes: dict | None = None, runner: Callable | None = Non
     on_c = [c for c in cache_dirs if c and str(c).upper().startswith("C:")]
     checks.append(_check("cache_location", "缓存/临时目录不占 C 盘", "fail" if on_c else "ok", ("仍指向 C 盘：" + "；".join(on_c)) if on_c else "缓存、临时文件均指向非 C 盘目录", "把工作目录设到 E 盘后重新运行安装脚本"))
 
+    # 14b. v4.3.0：缓存环境变量必须纯英文（2026-12-30 真机：SSH 会话编码下中文 TRITON_CACHE_DIR 会把 WanGP 弄挂）
+    bad_ascii = []
+    if config is not None and hasattr(config, "cache_env_mapping"):
+        try:
+            from .config import non_ascii_cache_vars
+
+            cache_env = config.cache_env_mapping()
+            bad_ascii = [f"{k}={cache_env[k]}" for k in non_ascii_cache_vars(cache_env) if k in cache_env]
+        except Exception:
+            bad_ascii = []
+    checks.append(
+        _check(
+            "cache_env_ascii",
+            "缓存环境变量纯英文（TRITON / Inductor / CUDA）",
+            "fail" if bad_ascii else "ok",
+            ("含非 ASCII：" + "；".join(bad_ascii)) if bad_ascii else "TRITON_CACHE_DIR / TORCHINDUCTOR_CACHE_DIR / TORCH_EXTENSIONS_DIR / CUDA_CACHE_PATH 均为纯 ASCII",
+            "把工作目录/缓存目录改到纯英文路径（如 E:\\lowvram-studio\\cache）；真机实测中文 TRITON_CACHE_DIR 在 SSH 会话编码下会让 WanGP 崩溃，E:\\muse\\triton-cache 正常",
+        )
+    )
+
     # 15. HF 镜像与密钥
     net = config.public_dict().get("network", {}) if config is not None else {}
     checks.append(_check("hf_endpoint", "模型下载源", "ok", f"HF 源：{config.hf_endpoint if config is not None else ''}（镜像域名不会发送 HF Token）；pip 源：{net.get('pypi_index', '')}", "Civitai 无可靠官方国内镜像：需要时自填代理与 API Key"))
@@ -988,7 +1008,7 @@ def _redact_paths_in_text(text: str) -> str:
 
 def build_diagnostic_bundle(config, checks: list[dict], inventory: dict | None = None) -> dict:
     """导出 JSON 诊断包：不含任何 API Key、个人路径（路径打码）。"""
-    env_keys = ["HF_HOME", "PIP_CACHE_DIR", "UV_CACHE_DIR", "TORCH_HOME", "TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR", "GRADIO_TEMP_DIR", "TEMP", "TMP", "npm_config_cache", "HF_ENDPOINT", "CUDA_VISIBLE_DEVICES"]
+    env_keys = ["HF_HOME", "PIP_CACHE_DIR", "UV_CACHE_DIR", "TORCH_HOME", "TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR", "TORCH_EXTENSIONS_DIR", "CUDA_CACHE_PATH", "GRADIO_TEMP_DIR", "TEMP", "TMP", "npm_config_cache", "HF_ENDPOINT", "CUDA_VISIBLE_DEVICES"]
     env_masked = {k: redact_path(os.environ[k]) for k in env_keys if k in os.environ}
     sanitized_checks = []
     for c in checks:

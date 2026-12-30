@@ -509,26 +509,43 @@ def test_qwen3_tts_voiceover_goes_through_gpu_mutex(cfg):
 # 7) 待真机填报的占位标记（绝不写假数据）
 # ============================================================
 def test_pending_presets_marked_not_faked():
+    # v4.3.0（2026-12-30 真机 #105 回填）：只剩 flux3 默认步数仍未定稿（unverified_preset）
     by_key = {p["key"]: p for p in v43.PENDING_PRESETS}
-    assert set(by_key) == {"flux3_default_steps", "fasth3_omni_steps", "bunny_lora_strength", "combat_lora_strength"}
+    assert set(by_key) == {"flux3_default_steps"}
     for p in v43.PENDING_PRESETS:
         assert p["status"] == "unverified_preset"
         assert "占位" in p["note"] and "待本机实测" in p["note"]
     assert by_key["flux3_default_steps"]["current_placeholder"] in by_key["flux3_default_steps"]["candidates"]
-    assert by_key["fasth3_omni_steps"]["current_placeholder"] in by_key["fasth3_omni_steps"]["candidates"]
-    # BUNNY / Combat 权重：对照未出，占位留空（None），不写假数字
-    assert by_key["bunny_lora_strength"]["current_placeholder"] is None
-    assert by_key["combat_lora_strength"]["current_placeholder"] is None
 
-    # 默认模板与一键运镜 preset 都带 unverified_preset 标记
+    # 已真机定稿（verified_real_device）：FastH3-Omni 步数写死 8、BUNNY/Combat 权重 0.6
+    vkeys = {p["key"]: p for p in v43.VERIFIED_PRESETS}
+    assert set(vkeys) == {"fasth3_omni_steps", "bunny_lora_strength", "combat_lora_strength"}
+    for p in v43.VERIFIED_PRESETS:
+        assert p["status"] == "verified_real_device"
+        assert p["real_device"]["date"] == "2026-12-30"
+    assert vkeys["fasth3_omni_steps"]["value"] == 8 and vkeys["fasth3_omni_steps"]["locked"] is True
+    assert "8/8" in vkeys["fasth3_omni_steps"]["note"] and "逐字节相同" in vkeys["fasth3_omni_steps"]["note"]
+    assert vkeys["bunny_lora_strength"]["value"] == 0.6 and vkeys["combat_lora_strength"]["value"] == 0.6
+    assert vkeys["bunny_lora_strength"]["real_device"]["weight_0_seconds"] == 261.5
+    assert vkeys["bunny_lora_strength"]["real_device"]["weight_06_seconds"] == 237.1
+    assert vkeys["combat_lora_strength"]["real_device"]["weight_0_seconds"] == 422.1
+    assert vkeys["combat_lora_strength"]["real_device"]["weight_06_seconds"] == 340.0
+    assert v43.default_video_lora_weight("BUNNY_Pure_2D_Anime.safetensors") == 0.6
+    assert v43.default_video_lora_weight("loras\\minimax_h3\\Combat_v2.safetensors") == 0.6
+    assert v43.default_video_lora_weight("some_other.safetensors") is None
+
+    # 默认生图模板的 flux3 步数仍带 unverified_preset 标记（不写死为实测结论）
     for t in TEMPLATES:
         assert t["preset_status"] == "unverified_preset"
         assert "待本机实测" in t["preset_note"]
     assert get_template("realistic")["flux3_default_steps"] == 16
+
+    # 运镜模板（FastH3-Omni）已按真机实测定稿：verified_real_device + 步数锁定 8
     for p in oc.list_camera_presets():
-        assert p["preset_status"] == "unverified_preset"
-        assert p["steps_status"] == "unverified_preset"
-        assert "待本机实测" in p["preset_note"]
+        assert p["preset_status"] == "verified_real_device"
+        assert p["steps_status"] == "verified_real_device"
+        assert p["steps_locked"] is True and p["steps_fixed"] == 8 and p["recommended_steps"] == 8
+        assert "固定 8 步蒸馏" in p["preset_note"]
 
 
 # ============================================================
@@ -548,7 +565,12 @@ def test_v43_presets_api_and_lan_auth(cfg):
         assert data["seedvr2_3b"]["params"]["color_correction_method"] != "none"
         assert data["rife_v4_26"]["sha256"] == v43.RIFE_V4_26_SHA256
         assert [v["id"] for v in data["qwen3_tts_1_7b_customvoice"]["voices"]] == EXPECTED_VOICES
-        assert len(data["pending_presets"]) == 4
+        assert len(data["pending_presets"]) == 1
+        assert [p["key"] for p in data["pending_presets"]] == ["flux3_default_steps"]
+        assert {p["key"] for p in data["verified_presets"]} == {"fasth3_omni_steps", "bunny_lora_strength", "combat_lora_strength"}
+        assert all(p["status"] == "verified_real_device" for p in data["verified_presets"])
+        assert data["video_lora_folder"] == "loras/minimax_h3/" and data["video_lora_settings_field"] == "activated_loras"
+        assert data["real_device_date"] == "2026-12-30"
         assert data["prompt_cards"]["total"] == 32
 
         # 工作流预览：Qwen 改图
@@ -571,3 +593,264 @@ def test_v43_presets_api_and_lan_auth(cfg):
     with TestClient(app, client=("192.168.1.20", 5555)) as ext:
         assert ext.get("/api/v2/v43/presets").status_code == 401
         assert ext.post("/api/v2/workflows/preview", json={"engine": "qwen_image_edit_2511", "params": {}}).status_code == 401
+
+
+# ============================================================
+# 9) 2026-12-30 真机实测回填（#105）：下载校验 / 纯英文缓存 / LoRA 子目录与字段名
+# ============================================================
+def test_seedvr2_and_rife_real_device_download_constants(cfg, tmp_path):
+    from app.config import CACHE_ENV_KEYS  # noqa: F401  (确保模块可导入)
+    from app.model_center import build_catalog
+
+    files = {f["role"]: f for f in v43.SEEDVR2_3B["files"]}
+    unet, vae = files["unet"], files["vae"]
+    assert unet["size_bytes"] == 3_458_259_704 and vae["size_bytes"] == 501_324_814
+    assert unet["sha256_prefix"] == "c3dec8bc" and unet["sha256_suffix"] == "a157"
+    assert vae["sha256_prefix"] == "20678548" and vae["sha256_suffix"] == "2ca1"
+    assert unet["sha256_display"] == "c3dec8bc…a157" and vae["sha256_display"] == "20678548…2ca1"
+    assert unet["hash_status"] == "prefix_only_full_pending" and vae["hash_status"] == "prefix_only_full_pending"
+    for f in (unet, vae):
+        # 2026-12-30 真机：带 split_files/ 前缀的旧路径 404 → 正确路径不带 split_files/
+        assert "split_files" not in f["download_path"] and "split_files" not in f["download_url"]
+        assert f["download_path"].startswith("Comfy-Org/SeedVR2/resolve/main/")
+    assert unet["download_path"].endswith("diffusion_models/seedvr2_3b_int8_convrot.safetensors")
+    assert vae["download_path"].endswith("vae/seedvr2_ema_vae_fp16.safetensors")
+    assert v43.SEEDVR2_3B["download_status"] == "verified_real_device"
+    # 放大效果尚未回传，整体仍诚实标 pending_real_device_test
+    assert v43.SEEDVR2_3B["status"] == "pending_real_device_test"
+
+    rife = v43.RIFE_V4_26
+    assert rife["size_bytes"] == 24_636_301 and rife["size_mb"] == 24.6
+    assert rife["sha256"] == "45c7f74156704769dc9f85cfcaf8552e1e926f9399dcfa3a553dee88fac6f53f"
+    assert rife["checksum_verified_real_device"] is True and rife["download_status"] == "verified_real_device"
+    assert rife["status"] == "pending_real_device_test"
+
+    # verify_rife_file 同时比对字节数与 SHA-256
+    f = tmp_path / "rife4.26.pkl"
+    f.write_bytes(b"not-the-real-rife-file")
+    res = v43.verify_rife_file(f)
+    assert res["match"] is False and res["size_match"] is False and res["ok"] is False and res["unverified"] is True
+    big = tmp_path / "rife_sparse.pkl"
+    with big.open("wb") as fh:
+        fh.truncate(24_636_301)
+    res2 = v43.verify_rife_file(big)
+    assert res2["size_bytes"] == 24_636_301 and res2["size_match"] is True
+    assert res2["match"] is False and res2["ok"] is False
+
+    # 模型中心清单：SeedVR2 3B 主模 + VAE 的下载路径也不带 split_files/
+    cat = {i["key"]: i for i in build_catalog(cfg)}
+    for key, size_b, tail in (
+        ("seedvr2_3b_int8", 3_458_259_704, "Comfy-Org/SeedVR2/resolve/main/diffusion_models/seedvr2_3b_int8_convrot.safetensors"),
+        ("seedvr2_3b_vae", 501_324_814, "Comfy-Org/SeedVR2/resolve/main/vae/seedvr2_ema_vae_fp16.safetensors"),
+    ):
+        it = cat[key]
+        assert it["size_bytes"] == size_b
+        assert it["mirror_url"] == f"{cfg.hf_endpoint}/{tail}"
+        assert "split_files" not in it["mirror_url"]
+        assert it["download_status"] == "verified_real_device" and "split_files/" in it["note"]
+    assert cat["seedvr2_3b_int8"]["target_folder"] == "diffusion_models"
+    assert cat["seedvr2_3b_vae"]["target_folder"] == "vae"
+
+    # verify_seedvr2_file：前缀/后缀 + 精确字节校验（完整哈希待补核）
+    miss = v43.verify_seedvr2_file(tmp_path / "nope.safetensors", "unet")
+    assert miss["ok"] is False and miss["size_match"] is False and miss["hash_status"] == "prefix_only_full_pending"
+    fake = tmp_path / "fake_vae.safetensors"
+    fake.write_bytes(b"x" * 10)
+    r = v43.verify_seedvr2_file(fake, "vae")
+    assert r["ok"] is False and r["size_match"] is False and r["prefix_match"] is False and r["role"] == "vae"
+    with pytest.raises(ValueError):
+        v43.verify_seedvr2_file(fake, "nope")
+
+
+def test_qwen_and_kokoro_honest_pending_after_real_device_attempt():
+    q = v43.QWEN_IMAGE_EDIT_2511
+    assert q["status"] == "pending_real_device_test"
+    att = q["real_device_attempt"]
+    assert att["outcome"] == "disconnected" and att["vram_peak_gb"] == 7.4 and att["elapsed_s"] == 160
+    assert "断开" in att["summary"] and "pagefile" in att["summary"]
+    assert q["recommended_retry"]["low_vram"] is True and q["recommended_retry"]["lower_resolution"] is True
+    assert "7.4GB" in q["unverified_note"] and "160 秒" in q["unverified_note"] and "待重测" in q["unverified_note"]
+    assert q["params"]["recommended_low_vram"] is True and q["params"]["recommended_lower_resolution"] is True
+    assert any("lowvram" in g for g in q["gotchas"])
+
+    k = v43.KOKORO_V1_1_ZH
+    assert k["status"] == "pending_real_device_test"
+    assert k["installed"] is False and k["tested"] is False
+    assert "未安装" in k["unverified_note"] and "未实测" in k["unverified_note"]
+
+
+def test_ascii_cache_env_strengthened(cfg, tmp_path):
+    from app.config import CACHE_ENV_KEYS, ascii_cache_path, non_ascii_cache_vars
+    from installer import install_core
+
+    assert ascii_cache_path("E:\\低显存AI工作台\\缓存", "cache") == "E:\\lowvram-studio\\cache"
+    assert ascii_cache_path("", "cache").isascii() and "lowvram-studio" in ascii_cache_path("", "cache")
+    assert ascii_cache_path("/tmp/中文用户/缓存", "triton").isascii()
+    assert ascii_cache_path("/tmp/中文用户/缓存", "triton").endswith("lowvram-studio/triton")
+
+    cfg.set("paths.cache_root", str(tmp_path / "中文缓存"))
+    cfg.set("paths.temp_dir", str(tmp_path / "中文临时"))
+    env = cfg.subprocess_env(base={"PATH": "/usr/bin", "TRITON_CACHE_DIR": "E:\\中文\\triton"})
+    assert non_ascii_cache_vars(env) == []
+    for k in ("TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR", "TORCH_EXTENSIONS_DIR", "CUDA_CACHE_PATH", "TEMP", "TMP"):
+        assert k in env and env[k].isascii(), (k, env.get(k))
+    assert env["TORCH_EXTENSIONS_DIR"].endswith("torch_extensions")
+    assert env["CUDA_CACHE_PATH"].endswith("cuda")
+    assert env["PATH"] == "/usr/bin"
+    mapping = cfg.cache_env_mapping()
+    assert set(CACHE_ENV_KEYS) <= set(mapping) and non_ascii_cache_vars(mapping) == []
+    assert non_ascii_cache_vars({"TRITON_CACHE_DIR": "E:\\中文\\triton"}) == ["TRITON_CACHE_DIR"]
+
+    launch = (ROOT / "启动_低显存AI工作台.bat").read_text(encoding="utf-8")
+    assert "TORCH_EXTENSIONS_DIR=%CACHE%\\torch_extensions" in launch
+    assert "CUDA_CACHE_PATH=%CACHE%\\cuda" in launch
+    assert "SSH 会话编码" in launch and "WanGP 崩溃" in launch and "triton-cache" in launch
+
+    env_map = install_core.build_env_map("E:\\低显存AI工作台")
+    assert env_map["TORCH_EXTENSIONS_DIR"] == "E:\\lowvram-studio\\cache\\torch_extensions"
+    assert env_map["CUDA_CACHE_PATH"] == "E:\\lowvram-studio\\cache\\cuda"
+    assert non_ascii_cache_vars(env_map) == []
+
+    import inspect
+    from app import doctor
+
+    assert "cache_env_ascii" in inspect.getsource(doctor.run_checks)
+
+
+def test_wangp_lora_subdir_activated_loras_and_locked_steps(cfg, tmp_path):
+    from app.wangp_client import (
+        FASTH3_OMNI_FIXED_STEPS,
+        build_settings,
+        loras_multipliers_string,
+        normalize_wangp_loras,
+        resolve_wangp_lora_dir,
+        wangp_lora_subdir,
+    )
+
+    assert FASTH3_OMNI_FIXED_STEPS == 8
+    assert wangp_lora_subdir("minimax_h3_fasth3_omni") == "minimax_h3"
+    assert wangp_lora_subdir("minimax_h3_fl2va_pruned") == "minimax_h3"
+    assert wangp_lora_subdir("minimax_h3_ref2va_pruned") == "minimax_h3"
+    assert wangp_lora_subdir("some_image_model") == ""
+    root = tmp_path / "models" / "loras"
+    cfg.set("paths.models_root", str(tmp_path / "models"))
+    cfg.set("paths.loras_dir", "")
+    assert resolve_wangp_lora_dir(cfg, "minimax_h3_fasth3_omni") == root / "minimax_h3"
+    assert resolve_wangp_lora_dir(cfg, "minimax_h3_fl2va_pruned") == root / "minimax_h3"
+    assert resolve_wangp_lora_dir(cfg, "other") == root
+    cfg.set("paths.loras_dir", str(tmp_path / "my_loras"))
+    assert resolve_wangp_lora_dir(cfg, "minimax_h3_fasth3_omni") == tmp_path / "my_loras" / "minimax_h3"
+
+    assert normalize_wangp_loras([{"name": "loras\\minimax_h3\\bunny.safetensors"}]) == [{"name": "bunny.safetensors", "strength": 0.6}]
+    assert normalize_wangp_loras(["loras/minimax_h3/Combat.safetensors", {"name": "x.safetensors", "strength": 0.35}]) == [
+        {"name": "Combat.safetensors", "strength": 0.6},
+        {"name": "x.safetensors", "strength": 0.35},
+    ]
+    assert loras_multipliers_string([{"name": "a", "strength": 0.6}, {"name": "b", "strength": 0.35}]) == "0.6 0.35"
+
+    # 字段名必须是 activated_loras（不是 loras）+ loras_multipliers
+    s = build_settings(
+        "p",
+        model_type="minimax_h3_fasth3_omni",
+        steps=16,
+        loras=[{"name": "loras/minimax_h3/BUNNY_Pure_2D_Anime.safetensors"}, "Combat.safetensors", {"name": "x.safetensors", "strength": 0.35}],
+    )
+    assert s["num_inference_steps"] == 8  # 步数写死 8（传 16 也没用）
+    assert "loras" not in s
+    assert s["activated_loras"] == ["BUNNY_Pure_2D_Anime.safetensors", "Combat.safetensors", "x.safetensors"]
+    assert s["loras_multipliers"] == "0.6 0.6 0.35"
+
+    # 非 omni 模型步数照常；不传 LoRA 时不写 activated_loras
+    s2 = build_settings("p", model_type="minimax_h3_fl2va_pruned", steps=16)
+    assert s2["num_inference_steps"] == 16 and "activated_loras" not in s2 and "loras" not in s2
+
+    # extra 里误写 loras → 自动改写成 activated_loras，绝不把 loras 写进 settings
+    s3 = build_settings("p", model_type="minimax_h3_fl2va_pruned", extra={"loras": ["Combat.safetensors"]})
+    assert "loras" not in s3 and s3["activated_loras"] == ["Combat.safetensors"] and s3["loras_multipliers"] == "0.6"
+
+
+class _FakeVideoWangP:
+    def __init__(self):
+        self.calls = []
+
+    def available(self):
+        return True
+
+    def client(self):
+        return self
+
+    async def run(self, settings, out_dir, **kw):
+        from app.wangp_client import WanGPResult
+
+        self.calls.append({"settings": dict(settings), "kw": kw})
+        p = Path(out_dir) / "video_0001.mp4"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"FAKEVIDEO")
+        return WanGPResult(True, 0, output_files=[str(p)], duration_s=0.01, log_lines=["Video saved"])
+
+
+class _FakeComfyForVideo:
+    def __init__(self):
+        self.freed = 0
+
+    async def is_alive(self):
+        return True
+
+    async def ensure_ready(self):
+        return None
+
+    async def free(self):
+        self.freed += 1
+
+    async def stop_if_owned(self):
+        return False
+
+
+async def test_video_job_locks_omni_steps_and_passes_activated_loras(cfg):
+    import asyncio
+    import time as _time
+
+    from app.gallery import GalleryStore
+    from app.gpu_mutex import GpuMutex
+    from app.jobs import JobManager
+    from app.preferences import PreferenceStore
+    from app.vram import GpuMonitor
+
+    def _no_gpu_runner(cmd, **kw):
+        raise FileNotFoundError()
+
+    wangp = _FakeVideoWangP()
+    comfy = _FakeComfyForVideo()
+    jm = JobManager(cfg, comfy, wangp, GpuMutex(), PreferenceStore(cfg.data_dir), GalleryStore(cfg.output_dir, cfg.data_dir), GpuMonitor(runner=_no_gpu_runner))
+    job = jm.submit_video(
+        {
+            "prompt": "a cat runs",
+            "mode": "t2v",
+            "model_type": "minimax_h3_fasth3_omni",
+            "resolution": "832x480",
+            "frames": 81,
+            "steps": 16,
+            "seed": 1,
+            "profile": "4",
+            "loras": [{"name": "BUNNY_Pure_2D_Anime.safetensors"}, "loras/minimax_h3/Combat.safetensors"],
+        }
+    )
+    t0 = _time.time()
+    while job.status in ("queued", "running", "retrying") and _time.time() - t0 < 8:
+        await asyncio.sleep(0.02)
+    assert job.status == "done", job.error
+    s = wangp.calls[0]["settings"]
+    assert s["num_inference_steps"] == 8
+    assert "loras" not in s
+    assert s["activated_loras"] == ["BUNNY_Pure_2D_Anime.safetensors", "Combat.safetensors"]
+    assert s["loras_multipliers"] == "0.6 0.6"
+    assert job.params["steps_locked"] is True and job.params["steps_requested"] == 16
+    assert job.params["activated_loras"][0] == {"name": "BUNNY_Pure_2D_Anime.safetensors", "strength": 0.6}
+    assert any("写死 8 步" in c for c in job.changes)
+    assert any("activated_loras" in c for c in job.changes)
+    rec = job.result["record"]
+    assert rec["steps_locked"] is True
+    assert rec["activated_loras"] == [
+        {"name": "BUNNY_Pure_2D_Anime.safetensors", "strength": 0.6},
+        {"name": "Combat.safetensors", "strength": 0.6},
+    ]

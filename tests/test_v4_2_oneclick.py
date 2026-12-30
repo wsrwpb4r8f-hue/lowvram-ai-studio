@@ -261,9 +261,13 @@ def test_camera_move_payload_from_upload_defaults_and_errors():
     with pytest.raises(oc.OneClickError):
         oc.build_camera_move_payload("orbit_arc", image_b64=data_url(png), seed="abc")
 
-    # 自定义 duration 4s → 81 帧；profile 可改但仍限合法值
+    # 自定义 duration 4s → 81 帧；profile 可改但仍限合法值；
+    # v4.3.0：FastH3-Omni pruned 固定 8 步蒸馏（真机 16 步实测无效）→ steps 传 12 也写死 8
     p2 = oc.build_camera_move_payload("orbit_arc", image_b64=data_url(png), duration_s=4, profile="4.5", steps=12)
-    assert p2["frames"] == 81 and p2["profile"] == "4.5" and p2["steps"] == 12
+    assert p2["frames"] == 81 and p2["profile"] == "4.5" and p2["steps"] == 8
+    assert p2["steps_locked"] is True and p2["steps_requested_ignored"] == 12
+    assert p2["settings_preview"]["num_inference_steps"] == 8
+    assert "固定 8 步蒸馏" in p2["steps_note"]
 
 
 # ============================================================
@@ -563,7 +567,7 @@ def test_frontend_wires_oneclick_endpoints_and_elements():
         "ocIntensity",
         "ocDuration",
         "ocResolution",
-        "ocSteps",
+        "ocStepsLocked",
         "ocSeed",
         "ocFirstFrame",
         "ocFirstFramePath",
@@ -582,6 +586,9 @@ def test_frontend_wires_oneclick_endpoints_and_elements():
     ):
         assert f'id="{html_id}"' in HTML, html_id
     assert 'data-tab="oneclick"' in HTML
+    # v4.3.0：FastH3-Omni pruned 步数写死 8，不再暴露可编辑的假步数选项
+    assert 'id="ocSteps"' not in HTML
+    assert "锁定 8 步" in HTML and "固定 8 步蒸馏" in HTML
     assert "一键出片" in HTML and "一键生成漫剧分镜" in HTML
     assert "V2V" in HTML and "image_refs" in HTML  # 诚实说明 + 契约明示
     assert 'value="minimax_h3_fasth3_omni"' in HTML

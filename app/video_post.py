@@ -436,7 +436,7 @@ class VideoPostProcessor:
             "output_root": str(self.output_root),
             "rife_v4_26": copy.deepcopy(RIFE_V4_26),
             "seedvr2_3b": copy.deepcopy(SEEDVR2_3B),
-            "note": "全部操作用系统 ffmpeg 真实执行；RIFE v4.26（rife4.26.pkl，SHA-256 待真机字节校验）与 SeedVR2 3B 原生放大为 v4.3.0 新模板，本队列的插帧仍走 minterpolate 或 fps 滤镜，AI 放大需在 ComfyUI 里跑。",
+            "note": "全部操作用系统 ffmpeg 真实执行；RIFE v4.26（rife4.26.pkl，24,636,301 bytes / SHA-256 已真机核验）与 SeedVR2 3B 原生放大（下载字节与前缀哈希已真机核验，完整哈希与出片效果待实测）为 v4.3.0 新模板，本队列的插帧仍走 minterpolate 或 fps 滤镜，AI 放大需在 ComfyUI 里跑。",
             "unverified": False,
         }
 

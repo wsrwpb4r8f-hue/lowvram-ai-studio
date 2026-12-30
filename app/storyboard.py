@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from . import prompt_tools
-from .wangp_client import is_ref2va_model
+from .wangp_client import FASTH3_OMNI_FIXED_STEPS, is_fasth3_omni_model, is_ref2va_model
 
 SHOT_TYPES = ["远景", "全景", "中景", "近景", "特写"]
 CAMERA_MOVES = ["缓慢推近", "横向平移", "固定机位", "轻微手持跟随", "缓慢拉远", "环绕移动"]
@@ -278,6 +278,7 @@ def new_project(*, title: str = "未命名短片", script: str = "", style_id: s
             "ref_image_path": (character or {}).get("ref_image_path", ""),
         },
         "loras": [],
+        "activated_loras": [],  # v4.3.0：WanGP 视频 LoRA（字段名 activated_loras，默认目录 loras/minimax_h3/）
         "wildcard_mode": "off",
         "wildcard_vars": {},
         "video": {
@@ -784,8 +785,12 @@ class StoryboardRunner:
                             "profile": vcfg.get("profile") or "4",
                             "smart_inputs_chunker": vcfg.get("smart_inputs_chunker", "auto"),
                             "draft_preview": bool(vcfg.get("draft_preview", False)),
+                            "activated_loras": proj.get("activated_loras") or [],
                             "timeout": 3600,
                         }
+                        if is_fasth3_omni_model(str(req["model_type"])):
+                            # FastH3-Omni pruned 固定 8 步蒸馏，步数写死 8
+                            req["steps"] = FASTH3_OMNI_FIXED_STEPS
                         ch = proj.get("character") or {}
                         ref = ch.get("ref_image_path") or ""
                         if is_ref2va_model(str(req["model_type"])) and ref and Path(ref).exists():
@@ -931,6 +936,9 @@ class StoryboardRunner:
         if "video" in patch and isinstance(patch["video"], dict):
             vc = dict(proj.get("video") or {})
             vc.update(patch["video"])
+            if is_fasth3_omni_model(vc.get("model_type")):
+                vc["steps"] = FASTH3_OMNI_FIXED_STEPS
+                vc["steps_locked"] = True
             proj["video"] = vc
         if "output" in patch and isinstance(patch["output"], dict):
             oc = dict(proj.get("output") or {})
@@ -938,6 +946,8 @@ class StoryboardRunner:
             proj["output"] = oc
         if "loras" in patch and isinstance(patch["loras"], list):
             proj["loras"] = patch["loras"]
+        if "activated_loras" in patch and isinstance(patch["activated_loras"], list):
+            proj["activated_loras"] = patch["activated_loras"]
         if "base_seed" in patch:
             try:
                 proj["base_seed"] = int(patch["base_seed"])
