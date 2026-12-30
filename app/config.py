@@ -1,0 +1,442 @@
+"""配置管理：本地 config.local.json（被 .gitignore 排除，含密钥，绝不入库）。"""
+from __future__ import annotations
+
+import copy
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+APP_NAME = "低显存 AI 工作台"
+VERSION = "4.0.0"
+
+SECRET_KEYS = ("civitai_api_key", "hf_token")
+
+
+def _fill_dynamic_defaults(cfg: dict) -> dict:
+    """把空白的路径字段按 work_root 填好。"""
+    wr = Path(cfg["work_root"])
+    paths = cfg["paths"]
+    if not paths.get("output_dir"):
+        # Windows 下按用户要求默认 E:\成品；其他平台放在 work_root 下
+        paths["output_dir"] = "E:\\成品" if os.name == "nt" else str(wr / "成品")
+    if not paths.get("cache_root"):
+        paths["cache_root"] = str(wr / "缓存")
+    if not paths.get("temp_dir"):
+        paths["temp_dir"] = str(wr / "临时")
+    if not paths.get("backup_dir"):
+        paths["backup_dir"] = str(wr / "备份")
+    if not paths.get("data_dir"):
+        paths["data_dir"] = str(wr / "数据")
+    if not paths.get("models_root"):
+        # E 盘里已有的模型目录（用户可改）；仅作为下载建议位置与探测提示
+        paths["models_root"] = "E:\\models" if os.name == "nt" else str(wr / "models")
+    if not paths.get("loras_dir"):
+        paths["loras_dir"] = str(Path(paths["models_root"]) / "loras")
+    return cfg
+
+
+def default_work_root() -> str:
+    env = os.environ.get("LOWVRAM_STUDIO_WORK_ROOT")
+    if env:
+        return env
+    if os.name == "nt":
+        for letter in ("E", "D", "F", "G"):
+            if Path(f"{letter}:\\").exists():
+                return f"{letter}:\\低显存AI工作台"
+        return "E:\\低显存AI工作台"
+    return str(Path.home() / ".lowvram-ai-studio")
+
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "version": 1,
+    "work_root": "",
+    "comfyui": {
+        "path": "",
+        "python": "",
+        "url": "http://127.0.0.1:8188",
+        "port": 8188,
+        "auto_start": True,
+        "extra_args": [],
+        # 可选的模型文件名覆盖（本机 ComfyUI 里的真实文件名）
+        "model_files": {
+            "sdxl_checkpoint": "",
+            "flux_klein_unet": "flux-2-klein-4b-fp8.safetensors",
+            "flux_klein_clip": "qwen_3_4b.safetensors",
+            "flux_klein_vae": "flux2-vae.safetensors",
+            "upscale_model": "RealESRGAN_x4plus.pth",
+            # v3.0：进阶引擎的模型文件名
+            "flux_gguf_unet": "flux-2-klein-4b-Q4_K_M.gguf",
+            "flux_gguf_clip": "qwen_3_4b.safetensors",
+            "zimage_unet": "z_image_turbo_nvfp4.safetensors",
+            "zimage_clip": "qwen_3_4b_fp8_mixed.safetensors",
+            "zimage_vae": "ae.safetensors",
+        },
+    },
+    "wangp": {
+        "path": "",
+        "python": "",
+        "script": "wgp.py",
+        "extra_args": [],
+    },
+    "paths": {
+        "output_dir": "",
+        "cache_root": "",
+        "temp_dir": "",
+        "backup_dir": "",
+        "data_dir": "",
+        "models_root": "",
+        "comfy_models_dir": "",
+        "loras_dir": "",
+        "ffmpeg": "",
+        "ffprobe": "",
+    },
+    "network": {
+        "use_hf_mirror": True,
+        "hf_mirror": "https://hf-mirror.com",
+        "hf_official": "https://huggingface.co",
+        "hf_token": "",
+        "pypi_index": "https://pypi.tuna.tsinghua.edu.cn/simple",
+        "civitai_base": "https://civitai.com",
+        "civitai_proxy": "",
+        "civitai_api_key": "",
+    },
+    "gpu": {
+        "profile": "8gb",
+        "vram_gb": 8.0,
+        "required_free_mb": 6500,
+        "release_timeout_s": 25,
+    },
+    "video": {
+        "model_type": "minimax_h3_fl2va_pruned",
+        "resolution": "832x480",
+        "frames": 124,
+        "steps": 8,
+        "fps": 24,
+        "profile": "4",
+        "smart_inputs_chunker": "auto",
+        "unverified": True,
+    },
+    "generation": {
+        "auto_upscale": False,
+        "quality_tags": True,
+        "auto_translate_zh": True,
+        "online_translate": False,
+        "default_aspect": "1:1",
+    },
+    "lan": {
+        "enabled": False,
+        "port": 8765,
+        "password_hash": "",
+        "password_salt": "",
+    },
+    "night_queue": {
+        "shutdown_when_done": False,
+    },
+    # ---- v2.0.0 新增 ----
+    "reverse": {
+        "backend": "auto",  # auto / wd14_vit_v3 / florence2 / external
+        "threshold": 0.35,
+        "include_character": False,
+        "max_tags": 30,
+        "force_cpu": True,  # 强制 onnxruntime CPUExecutionProvider，不与 8GB 显存互斥抢卡
+        "wd14_dir": "",
+        "florence_dir": "",
+    },
+    "bridge": {
+        "enabled": False,  # 默认关闭
+        "token": "",  # 自动生成，存 config.local.json；public_dict 里打码
+        "token_created_at": 0,
+        "rate_limit_per_min": 20,
+        "max_queue": 8,
+        "url_expire_s": 6 * 3600,
+        "sync_timeout_s": 600,
+    },
+    "storyboard": {
+        "default_style": "cinematic",
+        "max_shots": 8,
+        "transition": "fade",
+        "transition_duration": 0.5,
+    },
+    "experimental": {
+        "nunchaku_fp4": False,
+        "cachedit": False,
+        "sageattention2": False,
+    },
+    # ---- v3.0.0 新增 ----
+    "audio": {
+        "tts_backend": "auto",  # auto / qwen3_tts / kokoro_onnx / custom_command
+        "voice": "Vivian",
+        "language": "Chinese",
+        "instruct": "",
+        "bgm_volume": 0.25,
+        "loudnorm": True,
+        "qwen": {
+            "python": "",  # 装了 qwen-tts 的那个 python.exe
+            "model": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
+            "mode": "",  # custom / design / clone（空=按模型名判断）
+            "speaker": "Vivian",
+            "instruct": "",
+            "ref_audio": "",
+            "ref_text": "",
+            "x_vector_only": False,
+            "device": "cuda:0",
+            "dtype": "bfloat16",
+            "attn": "flash_attention_2",
+        },
+        "kokoro": {
+            "python": "",
+            "voice": "zf_xiaoxiao",
+            "speed": 1.0,
+            "lang": "z",
+            "repo": "hexgrad/Kokoro-82M-v1.1-zh",
+            "engine": "auto",
+            "model": "",
+            "voices": "",
+        },
+        "custom_tts_cmd": "",  # 占位符 {text} {text_file} {out} {voice} {lang} {speed}
+        "ace_step": {
+            "python": "",
+            "root": "",
+            "config_path": "acestep-v15-turbo",
+            "lm_model": "acestep-5Hz-lm-0.6B",
+            "backend": "auto",
+            "device": "cuda",
+            "offload": "auto",
+        },
+        "music_library": "",
+    },
+    "matting": {
+        "rembg_python": "",
+        "rembg_model": "u2net",  # 永远不要用默认 bria-rmbg（商用需付费协议）
+        "sam3_model": "sam3.1_multiplex_fp16.safetensors",
+    },
+    "grid": {
+        "max_cells": 60,
+    },
+    "post": {
+        "auto_loudnorm": True,
+        "gif_width": 480,
+        "gif_fps": 12,
+    },
+    "ui": {
+        "mode": "novice",  # novice / advanced
+        "wizard_done": False,
+    },
+    "setup": {
+        "last_checked_at": 0,
+        "last_result": {},
+    },
+    # ---- v4.0.0 新增 ----
+    "wildcards": {
+        "dir": "",  # 自定义通配符 .txt 词库目录（留空 = 数据目录/wildcards）
+        "default_mode": "off",  # off / random / sequential / cartesian
+        "max_results": 128,
+    },
+}
+
+
+def deep_merge(base: dict, override: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in (override or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = deep_merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+class Config:
+    """读写 config.local.json。构造时可传 config_path 便于测试。"""
+
+    def __init__(self, config_path: str | os.PathLike | None = None, work_root: str | None = None):
+        if config_path is None:
+            env_cfg = os.environ.get("LOWVRAM_STUDIO_CONFIG")
+            if env_cfg:
+                config_path = env_cfg
+            else:
+                wr = work_root or default_work_root()
+                config_path = str(Path(wr) / "config.local.json")
+        self.path = Path(config_path)
+        self.work_root = work_root or default_work_root()
+        self.data: dict = {}
+        self.load()
+
+    # ---------- 读写 ----------
+    def load(self) -> dict:
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        cfg["work_root"] = self.work_root
+        if self.path.exists():
+            try:
+                loaded = json.loads(self.path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    if loaded.get("work_root"):
+                        self.work_root = loaded["work_root"]
+                        cfg["work_root"] = self.work_root
+                    cfg = deep_merge(cfg, loaded)
+            except Exception:
+                # 配置文件坏了：备份一份，不覆盖原文件
+                try:
+                    bak = self.path.with_suffix(self.path.suffix + ".broken.bak")
+                    if not bak.exists():
+                        bak.write_bytes(self.path.read_bytes())
+                except Exception:
+                    pass
+        cfg = _fill_dynamic_defaults(cfg)
+        self.data = cfg
+        return self.data
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
+        tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, self.path)
+        try:
+            os.chmod(self.path, 0o600)
+        except Exception:
+            pass
+
+    # ---------- 访问 ----------
+    def get(self, dotted: str, default: Any = None) -> Any:
+        cur: Any = self.data
+        for part in dotted.split("."):
+            if not isinstance(cur, dict) or part not in cur:
+                return default
+            cur = cur[part]
+        return cur
+
+    def set(self, dotted: str, value: Any) -> None:
+        parts = dotted.split(".")
+        cur = self.data
+        for p in parts[:-1]:
+            cur = cur.setdefault(p, {})
+        cur[parts[-1]] = value
+
+    def update(self, patch: dict) -> dict:
+        """深合并更新；忽略被掩码的密钥占位符。"""
+        clean = _strip_masked_secrets(patch)
+        # 不允许外部改这些字段
+        for forbidden in ("version",):
+            clean.pop(forbidden, None)
+        self.data = deep_merge(self.data, clean)
+        self.data = _fill_dynamic_defaults(self.data)
+        self.save()
+        return self.data
+
+    def public_dict(self) -> dict:
+        """返回给前端/日志的配置：密钥打码。"""
+        from .security import mask_secret
+
+        pub = copy.deepcopy(self.data)
+        net = pub.get("network", {})
+        for k in SECRET_KEYS:
+            if k in net:
+                net[k] = mask_secret(net.get(k, ""))
+                net[k + "_set"] = bool(self.get(f"network.{k}", ""))
+        lan = pub.get("lan", {})
+        lan["password_hash"] = "***" if lan.get("password_hash") else ""
+        lan["password_salt"] = "***" if lan.get("password_salt") else ""
+        lan["password_set"] = bool(self.get("lan.password_hash"))
+        br = pub.get("bridge", {})
+        raw_tok = self.get("bridge.token", "")
+        br["token"] = mask_secret(raw_tok) if raw_tok else ""
+        br["token_set"] = bool(raw_tok)
+        br["token_masked"] = mask_secret(raw_tok) if raw_tok else ""
+        # 实验性开关只是配置占位，永远不保证可用
+        return pub
+
+    # ---------- 路径助手 ----------
+    @property
+    def output_dir(self) -> Path:
+        return Path(self.get("paths.output_dir"))
+
+    @property
+    def data_dir(self) -> Path:
+        p = Path(self.get("paths.data_dir"))
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def temp_dir(self) -> Path:
+        p = Path(self.get("paths.temp_dir"))
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def backup_dir(self) -> Path:
+        p = Path(self.get("paths.backup_dir"))
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def cache_root(self) -> Path:
+        return Path(self.get("paths.cache_root"))
+
+    @property
+    def hf_endpoint(self) -> str:
+        if self.get("network.use_hf_mirror", True):
+            return str(self.get("network.hf_mirror")).rstrip("/")
+        return str(self.get("network.hf_official")).rstrip("/")
+
+    def comfy_models_dir(self) -> Path:
+        explicit = self.get("paths.comfy_models_dir")
+        if explicit:
+            return Path(explicit)
+        comfy = self.get("comfyui.path")
+        if comfy:
+            return Path(comfy) / "models"
+        return Path(self.get("paths.models_root"))
+
+    def subprocess_env(self, base: dict | None = None) -> dict:
+        """子进程/缓存环境变量：全部指向非 C 盘目录（HF_HOME、PIP_CACHE_DIR、TEMP 等）。"""
+        env = dict(os.environ if base is None else base)
+        cache = self.cache_root
+        temp = self.temp_dir
+        mapping = {
+            "HF_HOME": cache / "huggingface",
+            "HUGGINGFACE_HUB_CACHE": cache / "huggingface" / "hub",
+            "PIP_CACHE_DIR": cache / "pip",
+            "UV_CACHE_DIR": cache / "uv",
+            "TORCH_HOME": cache / "torch",
+            "TORCHINDUCTOR_CACHE_DIR": cache / "torchinductor",
+            "TRITON_CACHE_DIR": cache / "triton",
+            "GRADIO_TEMP_DIR": temp / "gradio",
+            "XDG_CACHE_HOME": cache,
+            "MPLCONFIGDIR": cache / "matplotlib",
+            "npm_config_cache": cache / "npm",
+            "PYTHONPYCACHEPREFIX": cache / "pycache",
+            "TEMP": temp,
+            "TMP": temp,
+            "TMPDIR": temp,
+        }
+        for k, v in mapping.items():
+            Path(v).mkdir(parents=True, exist_ok=True)
+            env[k] = str(v)
+        # HF_ENDPOINT 是 URL，不是目录：绝不能拿它去 mkdir（v2.0.0 会因此生成 "https:/hf-mirror.com" 垃圾目录）
+        env["HF_ENDPOINT"] = str(self.hf_endpoint)
+        env["UV_LINK_MODE"] = "copy"
+        return env
+
+
+def _strip_masked_secrets(patch: dict) -> dict:
+    """前端回传的掩码值（含 *** 或 已隐藏）不覆盖真密钥。"""
+    out = copy.deepcopy(patch or {})
+    net = out.get("network")
+    if isinstance(net, dict):
+        for k in SECRET_KEYS:
+            v = net.get(k)
+            if isinstance(v, str) and ("***" in v or "已隐藏" in v):
+                net.pop(k, None)
+            net.pop(k + "_set", None)
+    lan = out.get("lan")
+    if isinstance(lan, dict):
+        for k in ("password_hash", "password_salt", "password_set"):
+            lan.pop(k, None)
+    br = out.get("bridge")
+    if isinstance(br, dict):
+        tok = br.get("token")
+        if isinstance(tok, str) and (not tok or "***" in tok or "已隐藏" in tok):
+            br.pop("token", None)
+        br.pop("token_set", None)
+        br.pop("token_masked", None)
+    return out

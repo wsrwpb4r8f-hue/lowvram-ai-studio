@@ -1,0 +1,45 @@
+# ---- 密钥与个人配置（绝不入库）----
+config.local.json
+*.local.json
+.env
+*.key
+*.secret
+
+# ---- 模型与成品（体积巨大，且含个人生成内容）----
+models/
+outputs/
+成品/
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.bin
+*.gguf
+*.onnx
+
+# ---- 缓存 / 临时 / 日志 / 备份 ----
+缓存/
+临时/
+日志/
+备份/
+检测报告/
+.cache/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+build/
+dist/
+
+# ---- 个人路径与系统文件 ----
+*.lnk
+Thumbs.db
+.DS_Store
+desktop.ini
+*.log
+
+# ---- 发行包 ----
+*.zip

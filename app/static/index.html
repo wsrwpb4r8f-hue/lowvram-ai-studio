@@ -1,0 +1,850 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>低显存 AI 工作台</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">🎨</span>
+      <div>
+        <div class="title">低显存 AI 工作台 <span class="badge-soft" id="verBadge">v4.0.0 · 未验证等本机实测</span></div>
+        <div class="sub">RTX 5070 8GB · 本地生图 / 生视频 / 成片 · 全程中文</div>
+      </div>
+    </div>
+    <div class="status-strip">
+      <button class="btn small ghost" id="btnPalette" title="Ctrl+K 打开命令面板">⌘ Ctrl+K 命令面板</button>
+      <label class="check" title="多项目工作区：按项目隔离标签/备注/参考图/通配符">项目 <select id="projectSelect"><option value="">（无项目）</option></select></label>
+      <button class="btn small ghost" id="btnModeToggle" title="新手模式隐藏复杂采样参数，只留模板 + 一句话 + 一键出图">模式：新手</button>
+      <button class="btn small ghost" id="btnWizard">🧭 首次向导</button>
+      <div class="pill" id="pillComfy">ComfyUI：<b>—</b></div>
+      <div class="pill" id="pillWangp">WanGP：<b>—</b></div>
+      <div class="pill" id="pillVram">显存：<b>—</b></div>
+      <div class="pill" id="pillLan">手机遥控：关</div>
+    </div>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button data-tab="image" class="active">🖼️ 生图</button>
+    <button data-tab="video">🎬 生视频</button>
+    <button data-tab="storyboard">🎞️ 成片</button>
+    <button data-tab="audio">🔊 配音配乐</button>
+    <button data-tab="grid">🔬 参数矩阵</button>
+    <button data-tab="post">🎛 视频后处理</button>
+    <button data-tab="loras">🧩 LoRA 库</button>
+    <button data-tab="projects">📁 项目</button>
+    <button data-tab="launcher">🚀 工作台</button>
+    <button data-tab="models">📦 模型中心</button>
+    <button data-tab="replicate">🔍 拖图复刻</button>
+    <button data-tab="tools">🧰 创作工具</button>
+    <button data-tab="gallery">🖼 画廊</button>
+    <button data-tab="queue">🌙 夜间队列</button>
+    <button data-tab="doctor">🩺 环境医生</button>
+    <button data-tab="settings">⚙️ 设置</button>
+  </nav>
+
+  <main>
+    <!-- ============ 生图 ============ -->
+    <section id="tab-image" class="tab active">
+      <div class="grid-2">
+        <div class="card">
+          <h2>1. 选风格</h2>
+          <div id="styleCards" class="style-grid"></div>
+          <div id="styleInfo" class="hint"></div>
+        </div>
+        <div class="card">
+          <h2>2. 写提示词 · 选画幅</h2>
+          <div class="row">
+            <button class="btn small" id="btnTranslate">中文→英文</button>
+            <button class="btn small ghost" id="btnApplyPref" title="清空已记住的偏好参数">清除该风格偏好</button>
+            <span class="hint" id="prefHint"></span>
+          </div>
+          <textarea id="imgPrompt" rows="4" placeholder="例如：一位穿汉服的少女站在桃花树下，柔和光，国风，细节丰富"></textarea>
+          <div class="row wrap">
+            <label>通配符 <select id="imgWildcardMode">
+              <option value="off">关闭</option>
+              <option value="random">随机（按种子，可复现）</option>
+              <option value="sequential">顺序（按 index 轮询）</option>
+              <option value="cartesian">笛卡尔（全部组合）</option>
+            </select></label>
+            <label>通配符种子 <input id="imgWildcardSeed" type="number" placeholder="留空=用图片种子" style="width:120px" /></label>
+            <button class="btn small ghost" id="btnWildcardPreview" title="用 {a|b|c}、{名字}（通配符词库 / 变量）做动态组合">🔮 预览展开</button>
+            <span class="hint">支持 {a|b|c}、{角色}、{风格}、{词库名}（到「🧰 创作工具」管理词库）</span>
+          </div>
+          <pre id="wildcardPreview" class="code-box" style="display:none;max-height:160px"></pre>
+          <div class="row wrap">
+            <label>画幅 <select id="imgAspect"></select></label>
+            <label>模式
+              <select id="imgMode">
+                <option value="txt2img">文生图</option>
+                <option value="img2img">图生图</option>
+                <option value="inpaint">局部重绘</option>
+              </select>
+            </label>
+            <label>种子 <input id="imgSeed" type="number" placeholder="留空随机" /></label>
+          </div>
+          <div class="row wrap" id="imgUploadRow" style="display:none">
+            <label class="upload-box">上传底图 <input type="file" id="imgFile" accept="image/*" /></label>
+            <canvas id="maskCanvas" width="360" height="360" class="canvas-hidden"></canvas>
+            <div class="hint" id="maskHint"></div>
+          </div>
+          <div class="hint" id="imgLoraStack">Multi-LoRA 叠加：未选择（到「🧩 LoRA 库」点「加入叠加」可多选，架构不匹配会标红拦截）</div>
+          <details class="adv">
+            <summary>高级参数（已按 8GB 调好，一般不用动）</summary>
+            <div class="row wrap">
+              <label>宽 <input id="imgWidth" type="number" /></label>
+              <label>高 <input id="imgHeight" type="number" /></label>
+              <label>步数 <input id="imgSteps" type="number" /></label>
+              <label>CFG <input id="imgCfg" type="number" step="0.1" /></label>
+              <label>采样器 <input id="imgSampler" /></label>
+              <label>调度器 <input id="imgScheduler" /></label>
+              <label>LoRA（可选） <input id="imgLora" placeholder="已安装的 LoRA 文件名" /></label>
+              <label>重绘幅度 <input id="imgDenoise" type="number" step="0.05" placeholder="0.6" /></label>
+              <label>引擎（进阶） <select id="imgEngine">
+                <option value="">跟随风格模板</option>
+                <option value="flux2_klein">FLUX.2 klein 4B（FP8 标准档）</option>
+                <option value="flux2_gguf">FLUX.2 klein 4B GGUF（需 ComfyUI-GGUF）</option>
+                <option value="zimage_turbo">Z-Image Turbo NVFP4（RTX 50 系）</option>
+                <option value="sdxl">SDXL</option>
+              </select></label>
+            </div>
+            <div class="row wrap">
+              <label class="check"><input type="checkbox" id="imgUpscale" /> 出图后自动放大修复</label>
+              <label class="check"><input type="checkbox" id="imgAB" /> 生成 A/B 两组参数对比</label>
+              <span class="hint" id="imgStats"></span>
+            </div>
+            <div class="hint">说明：新版 ComfyUI（v0.16+）动态显存下 <code>--lowvram</code> 已无效，爆显存时自动改用 <code>--reserve-vram</code> 预留显存 + 分块 VAE + 量化模型。</div>
+          </details>
+          <div class="row">
+            <button class="btn primary" id="btnGenerateImage">✨ 开始生成</button>
+            <button class="btn ghost" id="btnCancelImage" disabled>取消</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" id="imgJobCard" style="display:none">
+        <h2>进度</h2>
+        <div class="progress"><div class="bar" id="imgJobBar"></div></div>
+        <div class="row"><span id="imgJobStage" class="stage">—</span><span id="imgJobMsg" class="hint"></span></div>
+        <div id="imgJobChanges" class="changes"></div>
+        <div id="imgJobResult" class="result-grid"></div>
+      </div>
+    </section>
+
+    <!-- ============ 生视频 ============ -->
+    <section id="tab-video" class="tab">
+      <div class="grid-2">
+        <div class="card">
+          <h2>生视频（WanGP · MiniMax H3）</h2>
+          <div class="hint">生视频在界面内完成，不嵌入 WanGP 网页：后台以独立进程调用 <code>wgp.py --process 设置.json</code>（未验证，等本机实测）。</div>
+          <textarea id="vidPrompt" rows="4" placeholder="例如：电影感镜头，雨夜霓虹街道，一列火车缓缓进站，慢镜头"></textarea>
+          <div class="row wrap">
+            <label>方式
+              <select id="vidMode">
+                <option value="t2v">文生视频</option>
+                <option value="i2v">图生视频（首帧）</option>
+              </select>
+            </label>
+            <label>分辨率
+              <select id="vidResolution">
+                <option value="832x480">832×480（8GB 推荐）</option>
+                <option value="1280x720">1280×720（8GB 很紧）</option>
+                <option value="640x384">640×384（最省）</option>
+              </select>
+            </label>
+            <label>时长
+              <select id="vidFrames">
+                <option value="124">约 5 秒（124 帧，约 5–6GB）</option>
+                <option value="81">约 3.4 秒（81 帧）</option>
+                <option value="241">约 10 秒（偏紧）</option>
+              </select>
+            </label>
+            <label>步数 <input id="vidSteps" type="number" value="8" /></label>
+            <label>种子 <input id="vidSeed" type="number" placeholder="留空随机" /></label>
+            <label>通配符 <select id="vidWildcardMode">
+              <option value="off">关闭</option>
+              <option value="random">随机（按种子）</option>
+              <option value="sequential">顺序</option>
+              <option value="cartesian">笛卡尔</option>
+            </select></label>
+          </div>
+          <div class="row wrap" id="vidUploadRow" style="display:none">
+            <label class="upload-box">上传首帧图 <input type="file" id="vidFile" accept="image/*" /></label>
+            <label class="upload-box">参考图（Ref2VA 保角色，可选） <input type="file" id="vidRefFile" accept="image/*" /></label>
+          </div>
+          <details class="adv">
+            <summary>低显存与 v20+ 新参数（需 WanGP v20.00+ 的项会在本机版本不够时自动降级）</summary>
+            <div class="row wrap">
+              <label>WanGP 内存档（--profile）
+                <select id="vidProfile">
+                  <option value="4">4（推荐，默认）</option>
+                  <option value="0">0（自动内存档，需 v18.21+）</option>
+                  <option value="4.5">4.5（省约 1GB，稍慢）</option>
+                  <option value="5">5（保险档，最低内存）</option>
+                </select>
+              </label>
+              <label>Smart Inputs Chunker
+                <select id="vidChunker"><option value="auto">Auto（需 v20.00+，官方称 8GB 可 15s 1080p）</option><option value="off">关闭</option></select>
+              </label>
+              <label>Video VAE（配置建议）
+                <select id="vidVae">
+                  <option value="default">默认</option>
+                  <option value="lightvae_int8">H3 LightVAE INT8（需 v18.19+）</option>
+                  <option value="livevae_int8">LiveVAE INT8 ConvRot（需 v24.10+）</option>
+                </select>
+              </label>
+            </div>
+            <div class="row wrap">
+              <label class="check"><input type="checkbox" id="vidVeda" /> H3 Veda Sparse（需 v18.00+，稀疏注意力）</label>
+              <label class="check"><input type="checkbox" id="vidDraft" /> 草稿快速预览（640×384 / 81 帧 / 4 步）</label>
+              <label class="check"><input type="checkbox" id="vidRefine" /> 2× 细化二次生成（升到 2× 草稿分辨率，封顶 1280×720）</label>
+            </div>
+            <div class="hint">说明：真正传给 wgp.py 的是官方 CLI 已核实的 <code>--profile 0/4/4.5/5</code>；Smart Inputs Chunker / LightVAE / LiveVAE / Veda Sparse 属于 WanGP 界面配置项或模型变体，工作台会生成「配置建议卡」附在任务记录里（未验证，等本机实测）。</div>
+          </details>
+          <div class="row">
+            <button class="btn primary" id="btnGenerateVideo">🎬 开始生成视频</button>
+            <button class="btn ghost" id="btnCancelVideo" disabled>取消</button>
+          </div>
+          <div class="hint" id="vidStats"></div>
+          <details class="adv">
+            <summary>模型与许可证</summary>
+            <div class="hint">模型：MiniMax H3 FL2VA Pruned（model_type: minimax_h3_fl2va_pruned，WanGP 管理下载）。许可：MiniMax H3 Community License Agreement（地域条款以模型卡为准）。显存：5 秒约 5–6GB、15 秒 832×480 约 8–9GB。爆显存自动重试：① --profile 4.5 ② 降分辨率 ③ 减帧数/步数 + --profile 5。</div>
+          </details>
+        </div>
+        <div class="card">
+          <h2>当前显卡</h2>
+          <div id="vidGpuInfo" class="hint"></div>
+          <h2>省显存小抄</h2>
+          <ul class="tips">
+            <li>先从 5 秒、832×480 开始测；跑通再试更长时长。</li>
+            <li>生视频前会自动释放 ComfyUI 显存（/free），必要时暂停其进程。</li>
+            <li>融合显卡驱动建议 ≥ 580，PyTorch 走 cu128 / cu130（含 sm_120 内核）。</li>
+          </ul>
+        </div>
+      </div>
+      <div class="card" id="vidJobCard" style="display:none">
+        <h2>视频进度</h2>
+        <div class="progress"><div class="bar" id="vidJobBar"></div></div>
+        <div class="row"><span id="vidJobStage" class="stage">—</span><span id="vidJobMsg" class="hint"></span></div>
+        <div id="vidJobChanges" class="changes"></div>
+        <div id="vidJobResult" class="result-grid"></div>
+      </div>
+    </section>
+
+    <!-- ============ 工作台 / 启动器 ============ -->
+    <section id="tab-launcher" class="tab">
+      <div class="grid-2">
+        <div class="card" id="launcherServices">
+          <h2>工具启停</h2>
+          <div class="svc" id="svcComfy">
+            <div><b>ComfyUI</b> <span class="dot" id="dotComfy"></span> <span id="stateComfy">—</span></div>
+            <div class="row">
+              <button class="btn small" data-svc="comfyui" data-act="start">启动</button>
+              <button class="btn small ghost" data-svc="comfyui" data-act="stop">停止</button>
+              <button class="btn small ghost" id="btnComfyFree">释放显存 /free</button>
+              <a class="btn small ghost" id="linkComfyNative" target="_blank" rel="noopener">打开原版界面 ↗</a>
+            </div>
+          </div>
+          <div class="svc" id="svcWangp">
+            <div><b>WanGP（按需运行）</b> <span class="dot" id="dotWangp"></span> <span id="stateWangp">—</span></div>
+            <div class="row">
+              <button class="btn small" data-svc="wangp" data-act="start">检查就绪</button>
+              <button class="btn small ghost" data-svc="wangp" data-act="stop">停止当前任务</button>
+            </div>
+            <div class="hint">WanGP 不常驻网页：生视频时在工作台内以独立子进程运行；本工作台未嵌入 WanGP 网页界面。</div>
+          </div>
+          <h2>显存互斥记录</h2>
+          <ul id="mutexHistory" class="changes"></ul>
+        </div>
+        <div class="card">
+          <h2>实时显存</h2>
+          <div id="vramBox" class="vram-box">—</div>
+          <div class="hint">数据来源：nvidia-smi / pynvml；没有 GPU 时自动降级为「不可用」，不会影响其他功能。</div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>本机性能历史（只统计真跑过的，不估算）</h2>
+        <div class="row wrap"><button class="btn small" id="btnStatsRefresh">刷新统计</button><span class="hint" id="statsNote"></span></div>
+        <div id="statsLocal" class="table-wrap"></div>
+      </div>
+      <div class="card">
+        <h2>运行日志（英文报错自动翻译成中文原因 + 建议）</h2>
+        <div class="row">
+          <select id="logSelect"><option value="comfyui">ComfyUI 日志</option><option value="wangp">WanGP 日志</option></select>
+          <button class="btn small" id="btnLogRefresh">刷新</button>
+          <label class="check"><input type="checkbox" id="logAuto" checked /> 自动刷新</label>
+        </div>
+        <div id="logBox" class="log-box"></div>
+      </div>
+    </section>
+
+    <!-- ============ 模型中心 ============ -->
+    <section id="tab-models" class="tab">
+      <div class="card">
+        <h2>模型下载清单（不预下载 · 等你确认再下）</h2>
+        <div class="hint">HF 下载默认走 <code id="hfEndpointShow">hf-mirror.com</code>；镜像域名绝不发送 HF Token。Civitai 无可靠官方国内镜像，需自填代理与 API Key（只存本机 config.local.json）。</div>
+        <div class="table-wrap"><table id="catalogTable" class="table"></table></div>
+      </div>
+      <div class="card">
+        <h2>搜索模型</h2>
+        <div class="row wrap">
+          <select id="modelSource"><option value="hf">Hugging Face</option><option value="civitai">Civitai</option></select>
+          <input id="modelQuery" placeholder="例如：FLUX.2 klein / SDXL anime / upscale" />
+          <button class="btn small primary" id="btnModelSearch">搜索</button>
+        </div>
+        <div id="modelResults" class="result-grid"></div>
+      </div>
+      <div class="card">
+        <h2>粘贴链接下载</h2>
+        <div class="row wrap">
+          <input id="dlUrl" placeholder="直链 URL（.safetensors 优先）" style="min-width:320px" />
+          <input id="dlFilename" placeholder="文件名（含后缀）" />
+          <select id="dlType">
+            <option value="checkpoint">checkpoint → checkpoints</option>
+            <option value="lora">lora → loras</option>
+            <option value="upscale">upscale → upscale_models</option>
+            <option value="unet">unet → diffusion_models</option>
+            <option value="clip">clip → text_encoders</option>
+            <option value="vae">vae → vae</option>
+          </select>
+          <input id="dlSha" placeholder="SHA256（可选）" />
+          <input id="dlSize" type="number" placeholder="大小字节（可选）" />
+          <button class="btn small primary" id="btnDownload">下载</button>
+        </div>
+        <div class="hint">支持断点续传、SHA256 校验、下载前检查磁盘空间、自动放入正确目录。会拦截 .ckpt/.pt/.pth 等 pickle 风险文件，需二次确认才放行。</div>
+        <div id="downloadsList" class="changes"></div>
+      </div>
+    </section>
+
+    <!-- ============ 拖图复刻 ============ -->
+    <section id="tab-replicate" class="tab">
+      <div class="card">
+        <h2>拖图复刻（读取 ComfyUI / A1111 / Civitai 元数据）</h2>
+        <div class="row wrap">
+          <label class="upload-box">选择图片 <input type="file" id="replicateFile" accept="image/*" /></label>
+          <button class="btn small ghost" id="btnReverse">反推提示词（离线，近似）</button>
+          <button class="btn small ghost" id="btnPolish">润色提示词</button>
+          <button class="btn small primary" id="btnUseParams" disabled>用这些参数去生图</button>
+        </div>
+        <div id="replicateInfo" class="hint"></div>
+        <pre id="replicateJson" class="code-box" style="display:none"></pre>
+      </div>
+      <div class="card">
+        <h2>离线反推后端（CPU/ONNX · 不抢 8GB 显存 · 不预下载）</h2>
+        <div class="row wrap">
+          <label>反推后端 <select id="revBackend"><option value="auto">自动（已装的优先）</option></select></label>
+          <label>标签阈值 <input id="revThreshold" type="number" step="0.05" min="0.05" max="0.95" value="0.35" style="width:80px" /></label>
+          <label class="check"><input type="checkbox" id="revChars" /> 包含角色标签</label>
+          <button class="btn small" id="btnRevRefresh">刷新后端状态</button>
+        </div>
+        <div id="revStatus" class="hint"></div>
+        <div id="revBackends"></div>
+      </div>
+    </section>
+
+    <!-- ============ 成片 ============ -->
+    <section id="tab-storyboard" class="tab">
+      <div class="grid-2">
+        <div class="card">
+          <h2>1. 一句话 / 脚本 → 分镜</h2>
+          <textarea id="sbScript" rows="5" placeholder="例如：清晨的兰州黄河边，一个穿汉服的少女回头看镜头，微风吹起衣袂。镜头拉近她的眼睛。她微微一笑。"></textarea>
+          <div class="row wrap">
+            <label>片名 <input id="sbTitle" placeholder="未命名短片" /></label>
+            <label>风格 <select id="sbStyle"></select></label>
+            <label>画幅 <select id="sbAspect"><option value="16:9">16:9</option><option value="9:16">9:16</option><option value="1:1">1:1</option><option value="4:3">4:3</option><option value="3:4">3:4</option></select></label>
+            <label>最多镜头 <input id="sbMaxShots" type="number" value="6" min="1" max="12" style="width:70px" /></label>
+          </div>
+          <div class="row wrap">
+            <label>角色卡（可选） <select id="sbChar"><option value="">不绑定角色</option></select></label>
+            <label>角色参考图（Ref2VA 用，可选） <input type="file" id="sbCharRef" accept="image/*" /></label>
+            <label>角色英文描述（可选） <input id="sbCharPrompt" placeholder="1girl, long black hair, hanfu" /></label>
+          </div>
+          <div class="row wrap">
+            <button class="btn primary" id="btnSbSplit">✂️ 拆分为分镜</button>
+            <button class="btn" id="btnSbSave">💾 保存为新工程</button>
+            <label>打开已有工程 <select id="sbProjects"><option value="">— 选工程 —</option></select></label>
+            <button class="btn small ghost" id="btnSbReload">刷新列表</button>
+          </div>
+          <div class="hint">规则拆镜（纯离线）：每行一镜；单段按句号/问号拆，太长再按逗号合并；自动分配景别/运镜/时长/固定种子。可逐镜手动改。</div>
+        </div>
+        <div class="card">
+          <h2>2. 生成与合成设置</h2>
+          <div class="row wrap">
+            <label>视频模型 <select id="sbVideoModel"><option value="minimax_h3_fl2va_pruned">MiniMax H3 FL2VA Pruned（首帧图生视频）</option><option value="minimax_h3_ref2va_pruned">MiniMax H3 Ref2VA Pruned（参考图保角色，需参考图）</option></select></label>
+            <label>分辨率 <select id="sbResolution"><option value="832x480">832×480（8GB 推荐）</option><option value="640x384">640×384（最省）</option><option value="1280x720">1280×720（很紧）</option></select></label>
+            <label>步数 <input id="sbSteps" type="number" value="8" min="1" max="50" style="width:70px" /></label>
+            <label>通配符 <select id="sbWildcardMode"><option value="off">关闭</option><option value="random">随机（按镜头种子）</option><option value="sequential">顺序（按镜头序号）</option><option value="cartesian">笛卡尔</option></select></label>
+            <label class="check"><input type="checkbox" id="sbDraft" /> 草稿快速预览</label>
+          </div>
+          <div class="row wrap">
+            <label>转场 <select id="sbTransition"><option value="fade">淡入淡出（xfade）</option><option value="none">硬切（concat）</option></select></label>
+            <label>转场时长(s) <input id="sbTransDur" type="number" step="0.1" value="0.5" style="width:80px" /></label>
+            <label>BGM 文件路径（可选） <input id="sbBgm" placeholder="如 E:\成品\bgm.mp3" /></label>
+            <label>BGM 音量 <input id="sbBgmVol" type="number" step="0.05" value="0.25" style="width:80px" /></label>
+            <label class="check"><input type="checkbox" id="sbBurnSub" checked /> 烧录字幕（.srt）</label>
+          </div>
+          <div class="row wrap">
+            <button class="btn primary" id="btnSbRun">▶️ 开始 / 断点续跑</button>
+            <button class="btn ghost" id="btnSbStop">⏸ 停止</button>
+            <button class="btn" id="btnSbAssemble">🎬 合成成片（ffmpeg）</button>
+            <a class="btn small ghost" id="linkSbExport" href="#">导出工程 JSON</a>
+          </div>
+          <div class="hint" id="sbNote">逐镜：ComfyUI 出首帧图 → WanGP 图生视频（真实 GPU 路径未验证，等本机实测）；ffmpeg 合成：系统有 ffmpeg 就真拼，没有就降级输出命令+播放列表+字幕。</div>
+          <div class="row wrap">
+            <button class="btn small" id="btnSbVoice">🎙️ 去配音（打开「配音配乐」）</button>
+            <button class="btn small ghost" id="btnSbAudioInfo">查看本工程配音状态</button>
+          </div>
+        </div>
+      </div>
+      <div class="card" id="sbEditor" style="display:none">
+        <h2>3. 分镜表（可拖动排序用 ↑↓ 按钮；每镜可改词、重抽、单独重跑）</h2>
+        <div id="sbScenes"></div>
+      </div>
+      <div class="card" id="sbResult" style="display:none">
+        <h2>4. 成片预览与导出</h2>
+        <div id="sbAssembleBox"></div>
+      </div>
+    </section>
+
+    <!-- ============ LoRA 库 ============ -->
+    <section id="tab-loras" class="tab">
+      <div class="card">
+        <div class="row wrap">
+          <button class="btn primary" id="btnLoraScan">🔍 只读扫描 LoRA 目录</button>
+          <input id="loraQuery" placeholder="搜名字 / 触发词 / 分类" />
+          <select id="loraArch"><option value="">全部架构</option><option value="sdxl">SDXL</option><option value="flux2_klein">FLUX.2 klein</option><option value="flux1">FLUX.1</option><option value="zimage">Z-Image</option><option value="sd15">SD 1.5</option><option value="unknown">未知</option></select>
+          <label class="check"><input type="checkbox" id="loraFav" /> 只看收藏</label>
+          <span class="hint" id="loraDir"></span>
+        </div>
+        <div class="hint">只读：绝不移动/删除/改名/覆盖你的文件；收藏/分类/推荐权重存在工作台数据目录。触发词来自 .civitai.info → A1111 .json → safetensors 头部。</div>
+        <div id="loraStackBox" class="card inner">
+          <h2>Multi-LoRA 叠加（当前生图用）</h2>
+          <div id="loraStackList" class="hint">还没有选择 LoRA。在下方卡片点「加入叠加」。</div>
+          <div class="row wrap"><button class="btn small ghost" id="btnLoraStackClear">清空叠加</button><button class="btn small" id="btnLoraValidate">校验叠加与底模架构</button></div>
+          <div id="loraStackResult" class="hint"></div>
+        </div>
+        <div id="loraGrid" class="result-grid"></div>
+      </div>
+    </section>
+
+    <!-- ============ 创作工具 ============ -->
+    <section id="tab-tools" class="tab">
+      <div class="grid-2">
+        <div class="card">
+          <h2>提示词库与收藏</h2>
+          <div class="row wrap">
+            <input id="libText" placeholder="粘贴一条好用的提示词" style="min-width:260px" />
+            <input id="libTitle" placeholder="标题（可选）" />
+            <label class="check"><input type="checkbox" id="libFav" /> 收藏</label>
+            <button class="btn small primary" id="btnLibAdd">保存</button>
+          </div>
+          <div id="libList" class="list-box"></div>
+        </div>
+        <div class="card">
+          <h2>角色卡</h2>
+          <div class="row wrap">
+            <input id="charName" placeholder="角色名" />
+            <input id="charAppearance" placeholder="外貌（英文/中文）" />
+            <input id="charOutfit" placeholder="服装" />
+            <input id="charPrompt" placeholder="英文固定提示词（可选）" />
+            <button class="btn small primary" id="btnCharAdd">添加角色</button>
+          </div>
+          <div id="charList" class="list-box"></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>抠图 / 蒙版（纯本地 Pillow，不下载权重）</h2>
+        <div class="row wrap">
+          <label class="upload-box">选择图片 <input type="file" id="maskFile" accept="image/*" /></label>
+          <label>羽化 <input id="maskFeather" type="number" min="0" max="40" step="0.5" value="2" style="width:80px" /></label>
+          <label>扩张 <input id="maskDilate" type="number" min="0" max="30" value="0" style="width:70px" /></label>
+          <label>腐蚀 <input id="maskErode" type="number" min="0" max="30" value="0" style="width:70px" /></label>
+          <label class="check"><input type="checkbox" id="maskInvert" /> 反相</label>
+          <button class="btn small primary" id="btnMaskApply">应用</button>
+          <label>rembg 模型 <select id="maskRembgModel"></select></label>
+          <button class="btn small" id="btnMaskRembg">AI 抠图（rembg）</button>
+          <button class="btn small ghost" id="btnMaskSam3">SAM 3 状态</button>
+        </div>
+        <div class="hint" id="maskNote">画布操作永远可用；rembg 需你另装环境（会强制用 u2net/isnet，避开默认的 bria-rmbg 付费模型）。</div>
+        <div class="row wrap" id="maskPreview"></div>
+        <pre id="maskLog" class="code-box" style="display:none"></pre>
+      </div>
+      <div class="card">
+        <h2>🔮 提示词通配符词库（.txt，每行一个候选）</h2>
+        <div class="hint">在提示词里写 {词库名} 引用；也可直接写 {a|b|c}。变量 {角色}/{风格} 在成片工程里自动可用（角色名/风格）。数据目录：<code id="wildcardDir"></code></div>
+        <div class="row wrap">
+          <input id="wcLibName" placeholder="词库名（如 光影、景别）" />
+          <textarea id="wcLibText" rows="2" placeholder="清晨逆光\n午后斑驳树影\n夜晚霓虹" style="min-width:280px"></textarea>
+          <button class="btn small primary" id="btnWcSave">保存词库</button>
+        </div>
+        <div id="wcLibList" class="list-box"></div>
+      </div>
+      <div class="card">
+        <h2>中文→英文 设置</h2>
+        <label class="check"><input type="checkbox" id="onlineTranslate" /> 允许联网翻译（默认关闭；本地词典优先）</label>
+        <div class="hint">本地词典覆盖常用人像/场景/光线/风格词；没翻出的中文会提示你。联网翻译默认关闭，开启后也只在点击按钮时调用你配置的翻译器。</div>
+      </div>
+    </section>
+
+    <!-- ============ 画廊 ============ -->
+    <section id="tab-gallery" class="tab">
+      <div class="card">
+        <div class="row wrap">
+          <select id="galKind"><option value="">全部</option><option value="image">仅图片</option><option value="video">仅视频</option></select>
+          <input id="galQuery" placeholder="搜提示词/标签/备注/文件名" />
+          <select id="galTag"><option value="">全部标签</option></select>
+          <select id="galRatingMin"><option value="0">任意星级</option><option value="1">★1+</option><option value="2">★2+</option><option value="3">★3+</option><option value="4">★4+</option><option value="5">仅 ★5</option></select>
+          <input id="galModel" placeholder="模型关键词" style="width:120px" />
+          <input id="galTemplate" placeholder="风格/模板" style="width:100px" />
+          <label class="check">从 <input id="galDateFrom" type="date" /></label>
+          <label class="check">到 <input id="galDateTo" type="date" /></label>
+          <select id="galSort"><option value="newest">最新在前</option><option value="oldest">最早在前</option><option value="rating">星级最高</option><option value="name">文件名</option></select>
+          <select id="galPerPage"><option value="24">每页 24</option><option value="48" selected>每页 48</option><option value="96">每页 96</option></select>
+          <label class="check"><input type="checkbox" id="galFav" /> 只看收藏</label>
+          <button class="btn small" id="btnGalRefresh">刷新</button>
+          <span class="hint" id="galDir"></span>
+        </div>
+        <div class="row wrap">
+          <button class="btn small ghost" id="btnGalPrev">← 上一页</button>
+          <span class="hint" id="galPageInfo">第 1 / 1 页</span>
+          <button class="btn small ghost" id="btnGalNext">下一页 →</button>
+          <span class="hint" id="galProjectBadge"></span>
+        </div>
+        <div class="hint">勾选两张可对比参数并弹出「前后对比滑块」（可拖动或键盘 ←→ 移动分割线）；每个成品的标签 / 星级 / 备注按当前项目隔离保存（不影响原有文件）。</div>
+        <div id="galleryGrid" class="result-grid"></div>
+        <div id="compareBox" class="card inner" style="display:none"></div>
+      </div>
+    </section>
+
+    <!-- ============ 多项目工作区 ============ -->
+    <section id="tab-projects" class="tab">
+      <div class="grid-2">
+        <div class="card">
+          <h2>1. 新建 / 切换项目</h2>
+          <div class="row wrap">
+            <input id="projName" placeholder="项目名（如：兰州旅行短片）" />
+            <input id="projDesc" placeholder="备注（可选）" style="min-width:200px" />
+            <button class="btn small primary" id="btnProjCreate">＋ 新建项目</button>
+          </div>
+          <div class="hint">每个项目各自保存：参考图路径、角色卡引用、提示词模板、通配符、成片工程引用、画廊标签/星级/备注。纯元数据索引，<b>不移动不删除</b>你原有的 E:\成品 老文件。</div>
+          <div id="projList" class="list-box"></div>
+        </div>
+        <div class="card">
+          <h2>2. 当前项目详情</h2>
+          <div id="projDetail" class="hint">还没有项目：左边新建一个，或在顶部下拉框切换。</div>
+          <div id="projEditor" style="display:none">
+            <div class="row wrap">
+              <label style="flex:1;min-width:220px">项目名 <input id="projEditName" /></label>
+              <label style="flex:1;min-width:220px">备注 <input id="projEditDesc" /></label>
+              <button class="btn small" id="btnProjSave">保存</button>
+            </div>
+            <h2>参考图（只记路径）</h2>
+            <div class="row wrap">
+              <input id="projRefPath" placeholder="参考图路径（如成品里的图）" style="min-width:260px" />
+              <input id="projRefNote" placeholder="备注（如：主角定妆）" style="width:150px" />
+              <button class="btn small" id="btnProjRefAdd">添加</button>
+            </div>
+            <div id="projRefs" class="list-box"></div>
+            <h2>角色卡 / 成片工程引用</h2>
+            <div class="row wrap">
+              <select id="projCharSel"></select><button class="btn small" id="btnProjCharBind">绑定角色卡</button>
+              <select id="projSbSel"></select><button class="btn small" id="btnProjSbBind">绑定成片工程</button>
+            </div>
+            <h2>提示词模板</h2>
+            <div class="row wrap">
+              <input id="projTplTitle" placeholder="模板名（如：雨夜街头）" />
+              <input id="projTplText" placeholder="提示词内容，可用 {a|b} 通配符" style="min-width:260px" />
+              <button class="btn small" id="btnProjTplAdd">添加模板</button>
+            </div>
+            <div id="projTpls" class="list-box"></div>
+            <h2>通配符变量（每行一个：名字 = 词1 | 词2）</h2>
+            <div class="row wrap">
+              <label style="flex:1;min-width:260px">变量/词库名 <input id="projWcName" placeholder="如 光影" /></label>
+              <label style="flex:1;min-width:320px">候选项（每行一个） <textarea id="projWcLines" rows="2" placeholder="清晨逆光\n午后斑驳树影"></textarea></label>
+              <button class="btn small" id="btnProjWcSave">保存词条</button>
+            </div>
+            <div id="projWcs" class="hint"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 夜间队列 ============ -->
+    <section id="tab-queue" class="tab">
+      <div class="card">
+        <h2>夜间队列（排队 / 失败跳过 / 断点续跑 / 完成报告）</h2>
+        <div class="row wrap">
+          <input id="qPrompt" placeholder="提示词" style="min-width:260px" />
+          <select id="qStyle"></select>
+          <select id="qKind"><option value="image">生图</option><option value="video">生视频</option></select>
+          <button class="btn small" id="btnQueueAdd">加入队列</button>
+          <button class="btn small primary" id="btnQueueStart">开始运行</button>
+          <button class="btn small ghost" id="btnQueueStop">停止（保留断点）</button>
+        </div>
+        <label class="check"><input type="checkbox" id="qShutdown" /> 跑完自动关机（默认关闭，需你手动勾选）</label>
+        <div id="queueList" class="list-box"></div>
+        <pre id="queueReport" class="code-box" style="display:none"></pre>
+      </div>
+    </section>
+
+    <!-- ============ 环境医生 ============ -->
+    <section id="tab-doctor" class="tab">
+      <div class="card">
+        <div class="row wrap">
+          <button class="btn primary" id="btnDoctorRun">运行检查</button>
+          <a class="btn small ghost" href="/api/doctor/diagnostics" target="_blank">下载脱敏诊断包 JSON</a>
+          <span class="hint">一键修复前会先列明改动并自动备份；支持回滚。更新前会记录 git commit 作为回滚点。</span>
+        </div>
+        <div id="doctorChecks"></div>
+        <h2>可自动修复项</h2>
+        <div id="doctorFixes" class="list-box"></div>
+        <h2>备份与回滚</h2>
+        <div id="doctorBackups" class="list-box"></div>
+        <h2>更新（需你明确点击）</h2>
+        <div class="row wrap">
+          <button class="btn small ghost" data-update="comfyui">查看 ComfyUI 更新/回滚点</button>
+          <button class="btn small ghost" data-update="wangp">查看 WanGP 更新/回滚点</button>
+        </div>
+        <pre id="updatePlan" class="code-box" style="display:none"></pre>
+      </div>
+    </section>
+
+    <!-- ============ 设置 ============ -->
+    <section id="tab-settings" class="tab">
+      <div class="grid-2">
+        <div class="card">
+          <h2>路径设置</h2>
+          <div class="form-grid" id="settingsPaths"></div>
+          <h2>视频默认值</h2>
+          <div class="form-grid" id="settingsVideo"></div>
+        </div>
+        <div class="card">
+          <h2>网络与密钥（只存本机 config.local.json，已被 .gitignore 排除）</h2>
+          <div class="form-grid" id="settingsNetwork"></div>
+          <div class="row"><button class="btn primary" id="btnSaveConfig">保存设置</button><span class="hint" id="saveHint"></span></div>
+          <h2>手机遥控（局域网）</h2>
+          <div class="hint">默认关闭。开启后仅同一 Wi-Fi 下的手机可通过密码访问，不做任何公网映射/内网穿透。</div>
+          <div class="row wrap">
+            <input id="lanPassword" placeholder="自定义强密码（≥10 位，留空自动生成）" />
+            <button class="btn small" id="btnLanEnable">开启</button>
+            <button class="btn small ghost" id="btnLanDisable">关闭</button>
+          </div>
+          <div id="lanBox" class="hint"></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>关于与声明</h2>
+        <div id="aboutBox" class="hint"></div>
+      </div>
+      <div class="card">
+        <h2>AgentDeck 本机桥接（默认关闭 · 仅 127.0.0.1 · 共享 Bearer Token · 限流）</h2>
+        <div class="hint">让 AgentDeck 在云端免费额度耗尽时切到本机 8GB GPU：图像通道走 OpenAI 兼容 <code>/api/v2/bridge/v1/images/generations</code>，视频通道走 custom-rest <code>/api/v2/bridge/videos</code>。Token 只存本机 config.local.json，不进 Git/日志/诊断包。</div>
+        <div class="row wrap">
+          <label class="check"><input type="checkbox" id="bridgeEnabled" /> 开启本机桥接</label>
+          <label>限流（次/分钟） <input id="bridgeRate" type="number" min="1" max="600" value="20" style="width:80px" /></label>
+          <label>队列上限 <input id="bridgeQueue" type="number" min="1" max="64" value="8" style="width:80px" /></label>
+          <button class="btn small primary" id="btnBridgeSave">保存桥接设置</button>
+          <button class="btn small" id="btnBridgeShowToken">显示 / 复制 Token</button>
+          <button class="btn small ghost" id="btnBridgeRotate">轮换 Token</button>
+          <button class="btn small" id="btnBridgeCard">生成接入说明卡</button>
+        </div>
+        <div id="bridgeStatus" class="hint"></div>
+        <pre id="bridgeCard" class="code-box" style="display:none"></pre>
+      </div>
+      <div class="card">
+        <h2>💾 配置与工程备份 / 恢复中心</h2>
+        <div class="hint">备份包含：配置（<b>默认脱敏，不含 API Key / Token / 密码哈希</b>）、提示词库与角色卡、LoRA 收藏备注、通配符词库、成片工程、项目索引。带 manifest 与逐文件 SHA-256；恢复前先校验完整性 + 拦截路径穿越，并自动创建当前状态回滚点，绝不盲覆盖。</div>
+        <div class="row wrap">
+          <input id="backupNote" placeholder="备注（可选）" />
+          <button class="btn small primary" id="btnBackupCreate">创建脱敏备份</button>
+          <button class="btn small ghost" id="btnBackupCreateSecrets" title="明文密钥只在二次确认后打包，仅限本机保存">含密钥本地备份</button>
+          <button class="btn small ghost" id="btnBackupReload">刷新列表</button>
+        </div>
+        <div id="backupList" class="list-box"></div>
+        <pre id="backupResult" class="code-box" style="display:none"></pre>
+      </div>
+      <div class="card">
+        <h2>实验性开关（默认全部关闭 · 高风险）</h2>
+        <div class="hint">只做配置记录与风险说明，<b>不会自动安装、不会默认启用、不会改工作流</b>；未验证，等本机实测。</div>
+        <div id="experimentalBox"></div>
+      </div>
+    </section>
+    <!-- ============ 配音配乐 ============ -->
+    <section id="tab-audio" class="tab">
+      <div class="grid-2">
+        <div class="card">
+          <h2>1. 逐镜配音（按分镜台词，ffprobe 实测时长）</h2>
+          <div class="row wrap">
+            <label>成片工程 <select id="auProject"><option value="">— 选工程 —</option></select></label>
+            <button class="btn small ghost" id="btnAuReload">刷新工程</button>
+          </div>
+          <div class="row wrap">
+            <label>配音后端 <select id="auBackend"><option value="auto">自动（已装的优先）</option></select></label>
+            <label>音色 <select id="auVoice"></select></label>
+            <label>语言 <select id="auLang">
+              <option value="Chinese">中文</option><option value="English">English</option>
+              <option value="Japanese">日本語</option><option value="Korean">한국어</option><option value="Auto">自动</option>
+            </select></label>
+            <label>语气指令 <input id="auInstruct" placeholder="例如：温柔一点，语速稍慢" /></label>
+          </div>
+          <div class="row wrap">
+            <label>参考音频（克隆用，可选） <input id="auRef" placeholder="E:\音频\我的声音.wav" style="min-width:220px" /></label>
+            <label>参考文字（可选） <input id="auRefText" placeholder="参考音频里说的话" /></label>
+          </div>
+          <div class="row wrap">
+            <label>台词超长时 <select id="auOverflow"><option value="pad">裁到镜头长度（推荐）</option><option value="overlap">允许压到下一镜</option></select></label>
+            <button class="btn primary" id="btnAuVoice">🎙️ 开始配音</button>
+            <button class="btn" id="btnAuProduce">🎬 配音 + 配乐 + 合成</button>
+          </div>
+          <div class="hint" id="auStatus">选定工程后点「开始配音」：逐镜调用本地 TTS → 实测每段时长 → 用 adelay 精确对齐镜头起点 → 生成 .srt 字幕。没装任何 TTS 时会诚实降级，不会生成假配音。</div>
+          <div id="auResult" class="result-grid"></div>
+        </div>
+        <div class="card">
+          <h2>2. 配乐（BGM）</h2>
+          <div class="row wrap">
+            <label style="flex:1;min-width:260px">音乐描述 <input id="auBgmPrompt" placeholder="例如：calm guzheng and strings, cinematic, 70 bpm" /></label>
+            <label>时长(s) <input id="auBgmDur" type="number" value="30" style="width:90px" /></label>
+          </div>
+          <div class="row wrap">
+            <label>来源 <select id="auBgmSource"><option value="auto">自动（ACE-Step 优先，否则本地库）</option><option value="ace_step_1_5">ACE-Step 1.5</option><option value="local_library">本地音频库</option></select></label>
+            <label>本地库关键词 <input id="auBgmKeyword" placeholder="如 piano / 片头" /></label>
+            <button class="btn small primary" id="btnAuBgm">生成 / 选择 BGM</button>
+          </div>
+          <div class="hint" id="auBgmHint">ACE-Step 1.5（MIT）需另建环境，6–8GB 档用 2B turbo + INT8 + CPU offload；生成时与生图/生视频串行互斥。</div>
+          <div id="auBgmResult" class="hint"></div>
+          <h2>3. 后端状态</h2>
+          <div id="auBackends" class="hint">读取中…</div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>4. 把配音合进视频（loudnorm 响度标准化）</h2>
+        <div class="row wrap">
+          <label style="flex:1;min-width:280px">视频路径 <input id="auMixVideo" placeholder="留空=用工程里已合成的成片" /></label>
+          <label>BGM 音量 <input id="auMixBgmVol" type="number" step="0.05" value="0.25" style="width:80px" /></label>
+          <label class="check"><input type="checkbox" id="auMixLoudnorm" checked /> loudnorm（-16 LUFS）</label>
+          <label class="check"><input type="checkbox" id="auMixKeep" /> 保留原声一起混</label>
+          <button class="btn primary" id="btnAuMix">🎬 合成有声视频</button>
+        </div>
+        <div class="hint">输出写在成品目录 <code>YYYY-MM-DD/audio/</code>，绝不覆盖源视频。</div>
+        <div id="auMixResult" class="hint"></div>
+      </div>
+    </section>
+
+    <!-- ============ 参数矩阵 ============ -->
+    <section id="tab-grid" class="tab">
+      <div class="grid-2">
+        <div class="card">
+          <h2>1. 勾选要对比的维度（笛卡尔积）</h2>
+          <div class="hint">每行用逗号分隔；留空 = 该维度不参与。底模填风格模板 id：realistic / anime / guofeng / ecommerce / cinematic，或引擎 flux2_gguf / zimage_turbo。</div>
+          <div class="row wrap">
+            <label>片名 <input id="gridTitle" placeholder="参数矩阵对比" /></label>
+            <label>画幅 <select id="gridAspect"><option value="1:1">1:1</option><option value="16:9">16:9</option><option value="9:16">9:16</option><option value="2:3">2:3</option><option value="3:2">3:2</option></select></label>
+          </div>
+          <div class="row wrap">
+            <label>底模 <input id="gridModels" placeholder="realistic, anime" style="min-width:200px" /></label>
+            <label>LoRA <input id="gridLoras" placeholder="style_a.safetensors, 0.7" style="min-width:200px" /></label>
+          </div>
+          <div class="row wrap">
+            <label>步数 <input id="gridSteps" placeholder="8, 16, 24" /></label>
+            <label>CFG <input id="gridCfg" placeholder="1, 3.5, 6" /></label>
+            <label>种子 <input id="gridSeeds" placeholder="100001, 100002" /></label>
+            <label>通配符 <select id="gridWildcardMode"><option value="off">关闭</option><option value="random">随机（全矩阵同种子）</option><option value="sequential">顺序</option><option value="cartesian">笛卡尔</option></select></label>
+            <label>通配符种子 <input id="gridWildcardSeed" type="number" placeholder="默认 0" style="width:100px" /></label>
+          </div>
+          <textarea id="gridPrompt" rows="3" placeholder="这组对比用的提示词（每一格都用它，只改维度参数）"></textarea>
+          <div class="row wrap">
+            <button class="btn small" id="btnGridPlan">🧮 先算格子数</button>
+            <button class="btn small primary" id="btnGridCreate">➕ 创建并开始跑</button>
+            <span class="hint" id="gridPlanInfo"></span>
+          </div>
+          <div class="hint">安全上限防止手滑把队列跑炸：超过上限会直接拒绝并告诉你超了多少格（可在设置里改 grid.max_cells，硬上限 400）。</div>
+        </div>
+        <div class="card">
+          <h2>2. 我的矩阵</h2>
+          <div class="row wrap"><button class="btn small ghost" id="btnGridReload">刷新列表</button></div>
+          <div id="gridList" class="list-box"></div>
+          <div id="gridProgress" class="hint"></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>3. 对比页（离线 HTML，图片内嵌，可双击打开）</h2>
+        <div class="row wrap">
+          <a class="btn small primary" id="linkGridHtml" href="#" target="_blank" rel="noopener" style="display:none">打开对比页</a>
+          <span class="hint" id="gridHtmlHint">跑完至少一格后点「生成对比页」。</span>
+        </div>
+        <div id="gridPreview" class="result-grid"></div>
+      </div>
+    </section>
+
+    <!-- ============ 视频后处理 ============ -->
+    <section id="tab-post" class="tab">
+      <div class="grid-2">
+        <div class="card">
+          <h2>1. 选视频 + 加操作（按顺序执行）</h2>
+          <div class="row wrap">
+            <label style="flex:1;min-width:280px">源视频 <input id="postSource" placeholder="E:\成品\2026-12-30\video\xxx.mp4" /></label>
+            <label style="flex:1;min-width:280px">输出（留空自动放在成品目录） <input id="postOutput" placeholder="留空 = 成品目录/日期/post/" /></label>
+          </div>
+          <div class="row wrap">
+            <label>操作 <select id="postOp"></select></label>
+            <label>参数1 <input id="postP1" placeholder="见下方说明" /></label>
+            <label>参数2 <input id="postP2" placeholder="" /></label>
+            <label>参数3 <input id="postP3" placeholder="" /></label>
+            <button class="btn small" id="btnPostAdd">➕ 加入步骤</button>
+          </div>
+          <div class="hint" id="postOpHint"></div>
+          <div id="postSteps" class="list-box"></div>
+          <div class="row wrap">
+            <button class="btn small primary" id="btnPostApply">▶️ 立即处理这一个</button>
+            <button class="btn small" id="btnPostQueueAdd">🌙 加入后处理队列</button>
+            <button class="btn small ghost" id="btnPostClearSteps">清空步骤</button>
+          </div>
+          <div id="postResult" class="hint"></div>
+        </div>
+        <div class="card">
+          <h2>2. 后处理队列（断点续跑 / 失败跳过）</h2>
+          <div class="row wrap">
+            <button class="btn small primary" id="btnPostStart">开始处理</button>
+            <button class="btn small ghost" id="btnPostStop">停止</button>
+            <button class="btn small ghost" id="btnPostClear">清掉已完成</button>
+            <button class="btn small ghost" id="btnPostReload">刷新</button>
+          </div>
+          <div id="postQueue" class="list-box"></div>
+          <div class="hint" id="postQueueInfo"></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>3. 可用操作（全部用系统 ffmpeg 真执行）</h2>
+        <div id="postCatalog" class="table-wrap"></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="wizard" class="modal">
+    <div class="modal-card">
+      <h2>🧭 首次启动向导</h2>
+      <div class="hint">只读体检 → 你确认后写配置；写前自动备份旧 config.local.json，不删除任何文件。</div>
+      <div id="wizardSteps" class="wizard-steps"></div>
+      <div class="row wrap">
+        <button class="btn small primary" id="btnWizardApply">保存并完成向导</button>
+        <button class="btn small ghost" id="btnWizardRecheck">重新体检</button>
+        <button class="btn small ghost" id="btnWizardClose">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="palette" class="modal palette-modal">
+    <div class="modal-card palette-card">
+      <input id="paletteInput" placeholder="命令面板：输入页签名/项目名/模板名，或 /free /vram /comfy /mode /gallery 关键词 /lora 关键词" autocomplete="off" />
+      <div id="paletteList" class="palette-list"></div>
+      <div class="hint">↑↓ 选择 · Enter 执行 · Esc 关闭（Ctrl+K / ⌘K 随时开关）</div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

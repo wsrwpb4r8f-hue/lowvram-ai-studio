@@ -1,0 +1,22 @@
+# 低显存 AI 工作台 运行依赖（装进工作台自己的 venv，放 E 盘，绝不合并 ComfyUI/WanGP 的依赖）
+fastapi>=0.110
+uvicorn>=0.29
+httpx>=0.27
+psutil>=5.9
+pillow>=10.0
+qrcode>=7.4
+websockets>=12.0
+# 可选：桌面窗口壳（没装会自动回退系统浏览器）
+pywebview>=5.0; sys_platform == "win32"
+# 可选：nvidia-smi 不可用时的显存查询
+# nvidia-ml-py>=12.535
+# 可选：离线反推（v2.0，CPU 推理，不占显存；不装则明确降级到图片元数据读取）
+# onnxruntime>=1.17
+# 可选：Florence-2 自然语言反推额外需要（体积较大，可另建环境）
+# transformers>=4.45
+# optimum[onnxruntime]>=1.20
+# 测试（开发时）
+pytest>=8.0
+pytest-asyncio>=0.23
+# 测试用：真实解析 .github/workflows/*.yml（v4.0.0，不参与运行）
+PyYAML>=6.0

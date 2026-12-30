@@ -1,0 +1,210 @@
+# 低显存 AI 工作台（LowVRAM AI Studio）v4.0.0
+
+> 面向 8GB 显存笔记本（RTX 5070 Laptop 8GB / Blackwell sm_120）的「本地 AI 生图生视频统一工作台」。
+> 全程中文、说人话：**选风格 → 写提示词 → 选画幅 → 出图/出视频/成片 → 配音配乐 → 后处理**，不用碰任何节点。
+> 桌面只多一个快捷方式「低显存AI工作台」，ComfyUI 和 WanGP 在后台各自独立运行，**不占 C 盘、不删旧文件**。
+
+**状态说明**：本仓库在无 Windows / 无 GPU 的云端沙盒中开发，后端核心逻辑用 pytest（Mock ComfyUI HTTP/WS、真实子进程假 WanGP CLI、**真实 ffmpeg 9.0 音视频合成 / 视频后处理 / loudnorm** 等）实测通过；**所有涉及本机 Windows / GPU / ComfyUI / WanGP / 真实音频模型权重的运行路径均未实测，界面与文档统一标注「未验证，等本机实测」**。
+
+## 🆕 v4.0.0 新增（审计报告与第五轮调研见 `AUDIT_V4.md`）
+
+- 🗂 **多项目工作区（`app/projects.py` + 顶栏项目下拉 + 「📁 项目」页）**：每个项目各自保存参考图路径、角色卡引用、提示词模板、项目通配符/变量、成片工程引用、画廊标签/星级/备注；支持新建 / 切换 / 归档（归档当前项目自动切走）/ 删除元数据 / 导出项目摘要 JSON。**纯元数据索引，不移动不删除你原有的 `E:\成品` 文件**。
+- 🔮 **提示词通配符 & 动态组合引擎（`app/wildcards.py`）**：`{a|b|c}` 随机（显式种子可复现）/ 顺序 / 笛卡尔展开（带硬上限，超了明确报错不截断）；本地 `.txt` 词库（数据目录 `wildcards/` 或设置 `wildcards.dir`，如 `光影.txt`、`景别.txt`，提示词里写 `{光影}`）；变量 `{角色}` `{风格}`（成片里自动取角色卡名/风格）；未知 `{标记}` 原样保留并列清单；生图、生视频、参数矩阵、成片脚本四个入口全部打通，每张图的 .json 记录里留 `wildcard`（mode/seed/结果）可复现。
+- 🖼 **画廊升级 + 前后对比滑块**：自定义标签、1–5 星评分、备注；关键词 / 模型 / 模板 / 日期范围 / 收藏 / 仅图或仅视频 / 标签 / 最低星级组合筛选 + 排序 + 分页（24/48/96 每页）；纯 CSS/JS 零外链 **Before/After 分割滑块**（`clip-path` + `range`，可拖动或键盘 ←→），用于 A/B 两组出图对比、画廊任选两图对比、放大/后处理图「↔ 对比原图」。
+- ⌨️ **全局 `Ctrl+K` / `⌘K` 命令面板**：跳页签、切新手/进阶、切换项目、查显存、释放显存 `/free`、打开原版 ComfyUI、运行环境医生、创建脱敏备份、用模板生图、搜画廊/LoRA；支持 `/free` `/vram` `/comfy` `/mode` `/project` `/gallery` `/lora` `/template` 斜杠命令，↑↓ 选择 / Enter 执行 / Esc 关闭，不往文本框打字符、不抢文本框 Esc。
+- 💾 **配置与工程备份 / 恢复中心（`app/backup_center.py`）**：一键打包配置（**默认脱敏**，清空 HF Token / Civitai Key / 桥接 Token / 局域网密码哈希并列 `redacted_keys`；含密钥备份必须二次确认并标注仅限本机保存）、角色卡/提示词库、LoRA 收藏备注、通配符词库、成片工程、项目索引 → 带 `manifest.json` + 逐文件 SHA-256 的 zip；恢复前完整性校验 + 路径穿越/符号链接/白名单/zip 炸弹拦截 + 自动创建回滚点；脱敏备份恢复时密钥沿用当前值。
+- 🩺 **审计修复 26 项真问题 + 1 项 CI YAML 语法 bug**（详见 `AUDIT_V4.md`）：取消生视频被标 failed、显存互斥无引用计数与提前失败误释放、配音时间轴错位、源无音轨混音必挂、医生回滚路径穿越、`git pull` 缺 cwd、进程重复拉起、画廊 seed 文件名注入、矩阵 LoRA 轴被字符串化、post/audio/mask 多个接口路径越界写/读、LoRA 强度非数字 500、HF 仓库名/下载 URL 校验、ComfyUI v0.50 `/api` 前缀弃用警告、前端未捕获 Promise 与「保存成片重复新建工程」、spec hiddenimports 不全、workflow YAML 未真解析等；每条修复配回归测试。
+- 🔢 版本号 `4.0.0`；旧 298 条测试全部保留通过，v4 新增审计回归 + 新功能测试 71 条（共 **369 passed**）；`node --check`、前端↔后端路由对齐、YAML 解析、`.bat/.ps1` 检查全过。
+
+## 🆕 v3.0.0 新增（第四轮调研见 `RESEARCH_V3.md`）
+
+- 🔊 **有声成片引擎**（`app/audio_pipeline.py`，无缝接进 `app/storyboard.py`）：
+  - **可插拔 TTS 注册表**：**Qwen3-TTS**（Apache-2.0，0.6B/1.7B，GPU，走 `gpu_mutex` 串行；预设 9 音色 + 3 秒声音克隆）、**Kokoro-82M**（Apache-2.0 模型 + MIT 代码，纯 CPU、零显存、中文音色）、**外部命令**（你自己的 CLI，占位符 `{text_file} {out} {voice} {lang}`）。
+  - **BGM 适配器**：**ACE-Step 1.5**（MIT，GPU，6–8GB 档用 2B turbo + INT8 + CPU offload，同样串行互斥）+ **本地音频库**（现成 BGM 直接混音）。
+  - **严格串行释放显存**：音频任务开始前 `gpu_mutex.acquire("audio")`（先 `/free` ComfyUI、停掉 WanGP 子进程并等空闲显存），跑完立刻 `release`；`GpuMutex` 新增第三类任务 `audio`（原 image/video 行为不变）。
+  - **没装模型就诚实降级**：`ok=False, degraded=True` + 中文原因 + 三步安装指引，**绝不生成假音频、绝不把静音当配音**；同时仍按镜头时长写出 `.srt`。
+  - **时长一律 ffprobe 实测**：每段配音实测 → `adelay` 精确放到镜头起点（与 xfade 转场口径一致）→ `.srt` 用实测时长；台词超过镜头会**明确警告**并裁剪（或选「允许压到下一镜」）。
+  - **ffmpeg 真合成 + `loudnorm`**：`loudnorm=I=-16:TP=-1.5:LRA=11` + `alimiter`；沙盒用真实 ffmpeg 9.0 端到端跑通（含静音检测验证对齐、ebur128 验证响度）。
+- 🔬 **Grid 参数矩阵批量对比器**（`app/grid_matrix.py` + 前端「🔬 参数矩阵」页）：底模 × LoRA × 步数 × CFG × 种子自由勾选笛卡尔积；**安全上限**（默认 60，硬上限 400，单维度最多 8 个值，超了直接报错而不是悄悄截断）；**断点续跑**（跳过已完成）+ **失败跳过**（记录原因继续）；自动生成**独立、零外链、离线可双击打开**的对比页（图片 base64 内嵌、按维度筛选、点击放大、展开看参数与耗时 JSON）。
+- 🎛 **视频后处理队列**（`app/video_post.py` + 前端「🎛 视频后处理」页）：裁剪 / 改分辨率与竖横屏（pad/crop/stretch）/ 改帧率 / 插帧（`minterpolate`，RIFE 仅提示）/ `loudnorm` / 文字或图片水印 / 抽首尾帧 / 导出 GIF；全部用系统 ffmpeg 真跑并 ffprobe 校验；**输出必须在成品目录内、绝不覆盖源文件、拒绝 `..` 穿越**；独立队列支持断点续跑与失败跳过。
+- 🧩 **FLUX.2 klein 4B GGUF + Z-Image Turbo NVFP4 工作流**（`app/workflows.py`）：`build_flux2_gguf_txt2img`（`UnetLoaderGGUF`，按文件类型自动选 `CLIPLoaderGGUF` 或核心 `CLIPLoader(type="flux2")`）、`build_zimage_turbo_txt2img`（`ModelSamplingAuraFlow shift=3` / `CLIPLoader type="lumina2"` / `EmptySD3LatentImage` / 8 步 CFG 1 `res_multistep`）。`jobs.py` 提交前用 `/object_info` **预检节点**：缺 ComfyUI-GGUF 或 ComfyUI 太旧时给**中文安装步骤并停止提交**，绝不盲提交报错。
+- ✂️ **抠图 / 蒙版工具**（`app/mask_tools.py`）：**纯 Pillow+NumPy** 的羽化 / 反相 / 扩张 / 腐蚀 / 阈值 / 合并 / 按蒙版抠透明 PNG（永远可用，不下载权重）；可选 `rembg`（代码 MIT，**强制显式 `u2net`/`isnet-general-use`，避开默认的 bria-rmbg 付费模型**）与 **SAM 3 原生节点探测**（SAM License，非 OSI 开源，允许商用但禁军事/核/间谍/逆向）。
+- 🧭 **新手 / 进阶双模式 + 首次启动向导 + 本机性能历史**：右上角一键切换（持久化到 `ui.mode`；新手隐藏采样器/CFG/引擎等 `<details>` 高级区）；向导**只读体检 → 你确认后写配置**（ComfyUI/WanGP 路径、`E:\成品`、模型盘类型、ffmpeg/ffprobe、桥接与实验室开关、配音后端），**写前自动备份 `config.local.json`**；统计面板只统计本机真跑过的耗时/显存峰值/成功与 OOM 次数，**没数据就写「暂无实测记录，不估算」**。
+- 🚀 **GitHub Actions CI/Release**：`.github/workflows/ci.yml`（pytest + `node --check` + `.bat/.ps1` 编码/换行/零删除 + 干净打包 + 解压复跑 + `sha256sum -c`）、`.github/workflows/release.yml`（tag → 测试 → 打包 → `SHA256SUMS.txt` → Release；可选 attestation；Windows PyInstaller onedir 手动可选，**未在 Windows runner 验证**）。`scripts/package_release.py` 确定性打包（排序 + 固定时间戳，两次打包哈希一致，包内自带 `SHA256SUMS.txt`）。
+- 🔢 版本号 `3.0.0`；旧 210 条测试全部保留通过，v3 新增 88 条（共 **298 passed**）。
+
+## 🆕 v2.0.0 新增（第三轮调研见 `RESEARCH_V2.md`）
+
+- 🎞️ **成片（一句话 → 分镜 → 成片）**：写一句创意或整段脚本 → 规则引擎拆镜（纯离线）→ 绑定角色卡 + 固定种子策略 → 逐镜 ComfyUI 出首帧图 → 逐镜 WanGP 图生视频（FL2VA 首帧锚定 / Ref2VA 六段式保角色提示词）→ `ffmpeg` 自动拼接（`xfade` 淡入淡出或硬切）、可选 BGM 混音、`.srt` 字幕烧录；支持单镜重抽、↑↓ 调序、断点续跑、导出 `.mp4` + 工程 `.json`。**系统没有 ffmpeg 时优雅降级**为可复制的合成命令 + `.m3u` 播放列表 + `.srt` 字幕（沙盒里用真实 ffmpeg 跑过）。
+- 🔍 **真·离线反推**：可插拔注册表 —— **WD14 Tagger v3 ONNX（Apache-2.0，标签模式，推荐默认）** / **Florence-2-base-ft ONNX（MIT，自然语言）** / 外部自定义命令；**强制 CPUExecutionProvider**，不抢 8GB 显存；只列模型清单、**不预下载**；未装权重时明确提示「未安装本地反推模型，已降级到图片元数据读取 / 近似反推」，并附上真实的 PNG 元数据解析结果，绝不伪造标签。另含离线「提示词润色」。
+- 🧩 **LoRA 视觉卡片库**：**只读**扫描 LoRA 目录的 `.safetensors`（不移动/改名/删除/写入用户文件），解析头部 `ss_tag_frequency` / `modelspec.*` / `ss_base_model_version` 提取触发词与底模架构（SDXL / FLUX.2 klein / FLUX.1 / Z-Image / SD 1.5 / 未知），读取 `.civitai.info`、`.json`、`.sha256`、`.preview.png|jpg|webp` / 同名图缩略图；支持收藏、分类、推荐权重滑块（只写工作台数据目录）。**Multi-LoRA 叠加**注入 SDXL（`LoraLoader` 链）与 FLUX.2 klein（`LoraLoaderModelOnly` 链）工作流，**架构不匹配直接标红拦住**（如 SDXL LoRA 套 FLUX）。
+- 🔌 **AgentDeck 本机桥接（默认关闭）**：仅 `127.0.0.1` + 共享 Bearer Token（`secrets.token_urlsafe(32)`，只存 `config.local.json`，`/api/config` 打码、日志/诊断包绝不含）+ 限流 + 队列上限。提供 OpenAI 兼容 `POST /api/v2/bridge/v1/images/generations`（给 AgentDeck `openai-images` 通道）与 AgentDeck `custom-rest` 视频流程 `POST /api/v2/bridge/videos` → `GET /api/v2/bridge/videos/{task_id}`，文件按 HMAC 签名短时 URL 下发；设置页可一键生成/复制「接入说明卡」。
+- ⚙️ **WanGP v20+ 参数升级**：生视频支持 `--profile 0/4/4.5/5`（已核实 CLI 参数）、`Smart Inputs Chunker (Auto)`、`H3 Veda Sparse`、`H3 LightVAE INT8`、`LiveVAE INT8 ConvRot` 选项、草稿快速预览 → 2× 细化；**按本机 WanGP 版本（读 README/CHANGELOG 粗略识别）优雅降级**并标「需 WanGP vX+，等本机实测」；界面配置项以「配置建议卡」形式写入任务记录（不编造 CLI 开关）。OOM 重试时 profile 自动 4 → 4.5 → 5 升级。
+- 🩺 **环境医生 v2**：新增模型盘存储类型（NVMe / SATA SSD / HDD；Windows 走 PowerShell，Linux 走 sysfs，识别不了就标未知）、ComfyUI 启动参数体检（**移除已废弃的 `--normalvram` 一键修复**，PR #13922）、`--async-offload` / `--fast-disk` 与内存建议、WanGP 版本与特性可用性；**更新前自动快照 `pip freeze`**（重点盯 numpy/torch）并在更新后给出差异告警与回滚命令。
+- 📦 **模型下载与清单**：大文件下载前**磁盘预分配**（Linux `fallocate KEEP_SIZE` / Windows `FileAllocationInfo`，不破坏续传）；**装完自动冒烟测试**（safetensors 完整性 / GGUF 魔数 / LoRA 架构回报）；模型库新增 **FLUX.2 klein 4B GGUF Q4_K_M（2.6GB，Apache-2.0，需 ComfyUI-GGUF `UnetLoaderGGUF`）** 与 **Z-Image Turbo NVFP4（4.5GB，Apache-2.0，RTX 50 系 Blackwell 专用）** 卡片（仍不预下载）。
+- 🧪 **实验性开关区**（默认全关、标风险）：Nunchaku FP4、CacheDiT、SageAttention2 —— 仅做配置记录与说明，不自动安装、不改工作流。
+- 🔢 版本号 `2.0.0`，旧 138 条测试全部保留通过，v2.0 新增 72 条测试（共 210 passed）。
+
+## ✨ 功能
+
+- 🚀 **工作台 / 启动器**：一键启停 ComfyUI（WanGP 按需以独立 CLI 子进程运行，不嵌入其网页）、状态灯（未启动/启动中/就绪/出错）、实时显存条（nvidia-smi/pynvml，无 GPU 优雅降级）、日志面板把常见英文报错自动翻成中文原因 + 建议、可一键打开 ComfyUI 原版界面（应急用高级节点）。
+- 🧠 **显存互斥 + 爆显存自动重试**：生图/生视频切换前自动 `/free` 卸载或停掉对方子进程并确认显存释放；OOM 最多自动重试 3 次：① 低显存策略（新版 ComfyUI 动态显存用 `--reserve-vram`，旧版回退 `--lowvram`；WanGP 用 `--profile 4.5 --quantize-transformer true --attention sdpa`）→ ② 降分辨率 → ③ 减帧数/步数；每次改动在界面和 `.json` 里写明。
+- 🖼️ **生图**：文生图、图生图、放大修复（RealESRGAN，可商用）、局部重绘（上传 + 简易涂抹遮罩画布）。
+- 🎬 **生视频**：文生视频 / 图生视频（首帧），进度、预览、取消；WanGP CLI headless（`wgp.py --process 设置.json --output-dir ...`），MiniMax H3 Pruned 20B，默认 5 秒 832×480。
+- 🎨 **5 大风格模板**（已按 8GB 调好底模/采样器/步数/CFG/分辨率）：写实人像、二次元、电商产品、国风、电影感。
+- 🧪 **自动调教**：出图可自动放大修复；A/B 两组参数对比，点选更喜欢的一组后记住偏好；提示词自动补质量标签；中文→英文（本地词典优先，联网翻译默认关闭）。
+- 🔧 **自动调整**：按显卡档位推荐参数，`SDXL Lightning/Turbo` 蒸馏底模自动降到 ≤8 步；模型库逐个标注「8GB 是否适合」。
+- 📦 **模型中心**：搜 Hugging Face（默认 `hf-mirror.com` 可切官方）与 Civitai（自填代理 + API Key，无可靠官方国内镜像，纯本机保存）；**镜像域名绝不发送 HF Token**；断点续传（HTTP Range）、SHA256 校验、下载前检查磁盘空间、自动放对目录、优先 `.safetensors`、**拦截 `.ckpt/.pt/.pth` 等 pickle 风险文件（需二次确认）**。
+- 🔍 **拖图复刻**：读取 ComfyUI PNG `prompt`/`workflow`、A1111 `parameters`、Civitai 元数据一键回填；缺失模型列清单；预留本地小模型反推提示词接口（明确标注「近似反推，非原始提示词」）。
+- 🧰 **创作工具**：提示词库与收藏、角色卡、成品画廊（筛选/收藏/对比/看参数/「再抽一张」）、本地历史耗时显示、夜间队列（失败跳过、断点续跑、完成报告、跑完关机默认关闭）。
+- 🔊 **配音配乐 / 参数矩阵 / 视频后处理**：三个新页签（详见上文 v3.0.0 说明）；成片页一键跳到配音，配音整轨会自动写进工程并在「合成成片」时一起混入（含 loudnorm）。
+- 🧭 **首次向导与双模式**：设置页或右上角随时重跑向导（只读体检 → 备份 → 写配置）。
+- 📈 **本机性能历史**：生图/生视频/音频的耗时、P90、显存峰值、成功与 OOM 次数——只统计真跑过的。
+- 📱 **手机遥控**：局域网扫码访问，**默认关闭**、强密码鉴权、不做任何公网映射/内网穿透。
+- 🩺 **环境医生**：Python、NVIDIA 驱动、PyTorch/CUDA（**检查 `sm_120` 内核**）、依赖、模型完整性与重复模型 SHA-256 扫描（只读）、端口、磁盘、**虚拟内存/页面文件**、路径规范、`LongPathsEnabled`；一键修复先列改动 + 自动备份 + 可回滚；更新前记录 git commit 回滚点；导出脱敏诊断包。
+- 📦 **两个双击脚本**：`安装_低显存AI工作台.bat` 与 `检测_环境与模型.bat`。
+
+## 💻 硬件与软件要求（目标机）
+
+| 项 | 要求 |
+| --- | --- |
+| 系统 | Windows 10/11，**非 C 盘 ≥ 40GB 空闲**（建议 E 盘） |
+| 显卡 | NVIDIA RTX 5070 Laptop **8GB**（Blackwell，`sm_120`） |
+| 内存 | 32GB（建议把虚拟内存也设在 E 盘，16–32GB） |
+| PyTorch | **≥ 2.7.0 + CUDA 12.8 (cu128)**；官方现推荐 **cu130（需驱动 ≥ 580）**。`cu124/cu126` 不含 `sm_120` 内核，会报 `sm_120 is not compatible` / `no kernel image is available`。WanGP 推荐 Python 3.11 + PyTorch 2.10 + CUDA 13/13.1 |
+| Python | 3.10+（工作台自身）；ComfyUI 便携版用其 `python_embeded\python.exe` |
+| 已安装 | ComfyUI（含 SDXL / FLUX.2 klein 所需模型）与 WanGP（MiniMax H3），安装脚本会自动探测，找不到会弹窗让你选文件夹 |
+
+## 🚀 安装步骤（Windows）
+
+1. 把本仓库解压到任意文件夹（不要放 `C:\Program Files`，不要放桌面 / OneDrive）。
+2. 双击根目录的 **`安装_低显存AI工作台.bat`**（`installer\` 里有同名备份与 PowerShell 版 `.ps1`）：
+   - 自动选择 **E 盘** 作为工作目录（`E:\低显存AI工作台`），程序、venv、缓存、临时文件全部放这里；
+   - 自动设置 `HF_HOME`、`PIP_CACHE_DIR`、`UV_CACHE_DIR`、`UV_LINK_MODE=copy`、`TORCH_HOME`、`TRITON_CACHE_DIR`、`TORCHINDUCTOR_CACHE_DIR`、`GRADIO_TEMP_DIR`、`TEMP`、`TMP`、`npm_config_cache` 全部指向 E 盘；
+   - 自动探测 ComfyUI（含 `main.py`）与 WanGP（含 `wgp.py`），找不到会弹窗让你选文件夹；
+   - **不删除、不移动、不覆盖任何旧文件/旧快捷方式**，改配置前先自动备份；只在桌面新增一个快捷方式「低显存AI工作台」。
+3. 双击根目录的 **`检测_环境与模型.bat`**，把生成的 TXT 报告发回来（只读、已脱敏、不含任何密钥）。
+4. 双击桌面「**低显存AI工作台**」打开中文界面。
+
+> 批处理编码说明：`.bat` 为 **UTF-8（无 BOM）+ CRLF**，开头 `chcp 65001 >nul`，Win10/11 下中文正常显示；`.ps1` 为 **UTF-8 with BOM + CRLF**（Windows PowerShell 5.1 才能读中文）。
+
+## 📁 工作目录结构
+
+```
+E:\低显存AI工作台\
+├── config.local.json      # 本机配置 + 密钥（被 .gitignore 排除，绝不入库）
+├── venv\                  # 工作台自己的 Python 虚拟环境（不合并 ComfyUI/WanGP 依赖）
+├── 程序\                  # 本工作台代码副本 + 启动_低显存AI工作台.bat
+├── 缓存\                  # HF_HOME / PIP_CACHE_DIR / TORCH_HOME / UV_CACHE_DIR ...
+├── 临时\                  # TEMP / TMP / GRADIO_TEMP_DIR
+├── 备份\                  # 改配置/修复/更新前的自动备份（可回滚）
+├── 数据\                  # 偏好记忆、画廊索引、夜间队列、提示词库
+├── 日志\                  # ComfyUI/WanGP 子进程日志
+└── 检测报告\              # 检测_环境与模型 生成的 TXT + JSON 诊断包
+
+E:\成品\YYYY-MM-DD\image|video\   # 成品 + 同名 .json 参数记录（可配置）
+```
+
+## 🔐 密钥与仓库安全
+
+- API Key（HF token、Civitai Key）只存本机 `config.local.json`（已被 `.gitignore` 排除），不进代码、日志、仓库；日志会统一脱敏。
+- 使用 `hf-mirror.com` 时**不会发送 HF Token**（`auth_headers()` 只对 `huggingface.co` 官方域名附带 `Authorization`）。
+- 本仓库**不打包 ComfyUI、WanGP、任何模型权重**，也**不预下载大模型**；模型清单见 `REPORT.md` 和界面「模型中心 → 模型下载清单」。
+- 本地 Git 仓库仅用于版本管理，**未公开推送**。
+
+## 🧩 架构
+
+- **后端**：Python **FastAPI**（`app/server.py`），静态前端零构建（`app/static/`，原生 HTML/CSS/JS）。
+- **窗口壳**：**pywebview**（`app/desktop.py`），没装时自动回退系统浏览器。关闭窗口时只回收工作台自己拉起的子进程。
+- **ComfyUI**：作为独立子进程启动，通过官方 HTTP/WebSocket API 调度（`/prompt`、`/history/{id}`、`/view`、`/upload/image`、`/free`、`/interrupt`、`/queue`、`/system_stats`、`/object_info`、`/ws`）。
+- **WanGP**：作为独立 CLI 子进程按任务运行（`wgp.py --process settings.json --output-dir <dir>`），不嵌入其网页。
+
+```
+app/
+├── config.py / security.py       配置（本机密钥打码）+ 密钥脱敏/密码/令牌
+├── error_translator.py           英文报错 → 中文原因+建议
+├── vram.py / processes.py        GPU 查询 + 子进程管理/日志/状态灯
+├── comfy_client.py / wangp_client.py  两个工具的客户端
+├── gpu_mutex.py / oom_retry.py  显存互斥 + OOM 3 级降参重试
+├── templates.py / workflows.py  5 大模板 + ComfyUI 工作流构造
+├── jobs.py                      任务编排（生图/生视频）
+├── prompt_tools.py / metadata.py  提示词/提示词库/角色卡 + 拖图复刻
+├── downloader.py / model_center.py  下载器（续传/校验/拦截 pickle）+ 模型中心
+├── preferences.py / gallery.py  偏好记忆 + 成品画廊
+├── night_queue.py / lan_remote.py  夜间队列 + 局域网手机遥控
+├── doctor.py                    环境医生（仅标准库）
+├── media_tools.py               ffmpeg/ffprobe 探测与媒体信息解析（v3）
+├── audio_pipeline.py            有声成片：TTS 注册表 / BGM 适配器 / 精对齐字幕 / loudnorm 合成（v3）
+├── grid_matrix.py               参数矩阵：笛卡尔积 / 上限 / 断点续跑 / 离线对比页（v3）
+├── video_post.py                视频后处理：9 种 ffmpeg 操作 + 独立队列（v3）
+├── mask_tools.py                画布蒙版（Pillow/NumPy）+ rembg / SAM3 探测（v3）
+├── setup_wizard.py              首次启动向导（体检 → 备份 → 写配置，v3）
+├── server.py / desktop.py       FastAPI + 桌面窗口
+└── static/                      前端（index.html / style.css / app.js）
+scripts/
+├── tts_qwen3.py                 Qwen3-TTS 子进程助手（在 qwen-tts 环境里跑，v3）
+├── tts_kokoro.py                Kokoro-82M CPU 配音助手（v3）
+├── music_acestep.py             ACE-Step 1.5 配乐助手（v3）
+├── package_release.py           确定性打包 + SHA256SUMS（v3）
+└── run_dev.py                   开发入口
+packaging/                       PyInstaller onedir 免环境包（未在 Windows 实测，v3）
+.github/workflows/               ci.yml + release.yml（v3）
+installer/
+├── install_core.py              安装核心（仅标准库）
+├── detect_env.py                检测报告生成
+├── 安装_低显存AI工作台.bat / .ps1
+└── 检测_环境与模型.bat / .ps1
+```
+
+## 🧪 开发与测试
+
+```bash
+pip install -r requirements.txt
+pytest
+python scripts/run_dev.py --port 8765     # 开发模式（浏览器打开 http://127.0.0.1:8765/）
+```
+
+测试覆盖：Mock ComfyUI HTTP/WS、假 WanGP CLI（真子进程）、OOM 3 次重试、显存互斥（含第三类 `audio` 任务）、PNG/A1111/Civitai 元数据解析、pickle 拦截、断点续传/空间检查/SHA256、夜间队列续跑、偏好记忆、API Key 脱敏、局域网鉴权、环境医生、前端 JS 语法（`node --check`）、bat/ps1 编码与换行检查；**v3 新增**：真实 ffmpeg 9.0 的有声成片（配音对齐/静音检测/SRT/loudnorm/ebur128）、9 种后处理操作、参数矩阵（上限/续跑/失败跳过/离线对比页零外链）、画布蒙版与 rembg 命令约束、GGUF/Z-Image 工作流结构、节点预检与中文安装指引、新接口、首次向导备份、CI/打包（确定性哈希 + 包内 SHA256SUMS）。
+
+## ❓ 常见问题（FAQ）
+
+- **启动报 `sm_120 is not compatible` / `no kernel image is available`**：ComfyUI 的 PyTorch 太旧。升级到 ≥2.7.0 + cu128（或 cu130 + 驱动 ≥580）。用 `检测_环境与模型.bat` 看 `arch_list` 是否包含 `sm_120`。
+- **爆显存怎么办？** 工作台会自动重试 3 次并写明每次改了什么；仍失败就再降分辨率/时长，或换更小的量化模型。
+- **ComfyUI 是我自己开的，工作台会关掉它吗？** 不会。工作台只回收自己拉起的子进程；外部 ComfyUI 只会被调用 `/free` 释放显存。
+- **为什么 `--lowvram` 没效果？** ComfyUI v0.16+ 开启动态显存（NVIDIA + PyTorch ≥2.8 + comfy-aimdo）时 `--lowvram` 是空操作，`--novram/--highvram/--gpu-only/--cpu` 还会悄悄关掉动态显存导致更易 OOM。工作台改用 `--reserve-vram` 预留显存（旧版才回退 `--lowvram`）。
+- **手机上怎么用？** 设置 → 手机遥控 → 开启，会生成强密码与局域网地址/二维码；只在家里的 Wi-Fi 有效，不做公网映射。
+- **Civitai 搜不到？** 国内无可靠官方镜像：在设置里填自己的代理和 API Key（只存本机）。替代站：LiblibAI / ModelScope / TusiArt。
+- **升级 ComfyUI / WanGP 安全吗？** 工作台不自动更新；在环境医生里点「更新」前会记录当前 git commit 作为回滚点并备份配置文件。
+
+## 🙏 致谢与第三方许可
+
+- **WanGP (Wan2GP)** — https://github.com/deepbeepmeep/WanGP ，遵循 **WanGP Community License 2.0**。本工作台在界面与文档中明确声明使用了 WanGP；不打包、不嵌入其网页，也不出售 WanGP 本身或提供付费 WanGP SaaS/API。
+- **ComfyUI** — https://github.com/comfyanonymous/ComfyUI ，GPL-3.0（仅通过官方 API 调用，不打包）。
+- **FLUX.2 [klein] 4B** — Black Forest Labs，Apache-2.0（9B 为非商用 FLUX NCL）。
+- **Stable Diffusion XL / Animagine XL 4.0** — CreativeML OpenRAIL++-M / Fair AI Public License 1.0-SD。
+- **RealESRGAN** — BSD-3-Clause；**4x-UltraSharp** — CC BY-NC-SA 4.0（非商用，不设为默认）。
+- **MiniMax H3** — MiniMax H3 Community License Agreement（注意地域条款差异）。
+
+完整清单见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+
+## 📸 截图
+
+> 截图占位（本机首次运行后补充）：
+> - `docs/screenshot-image.png` 生图页
+> - `docs/screenshot-video.png` 生视频页
+> - `docs/screenshot-launcher.png` 工作台 / 日志翻译
+> - `docs/screenshot-doctor.png` 环境医生
+
+## 📄 License
+
+本工作台原创代码采用 [MIT License](LICENSE)。
+
+---
+
+## English Overview
+
+**LowVRAM AI Studio** is a Chinese-first, local AI image/video generation workbench for 8 GB VRAM Windows laptops (RTX 5070 Laptop, Blackwell sm_120). It orchestrates your existing **ComfyUI** (HTTP/WebSocket API) and **WanGP** (headless CLI subprocess, never embedding its web UI) as separate processes, with a FastAPI backend, a zero-build HTML/JS frontend and a pywebview shell.
+
+Highlights: 5 low-VRAM style presets, OOM auto-retry (3-step parameter ladder with visible change log), VRAM mutual exclusion between image and video jobs, 8 GB model rating, resumable model downloads with SHA-256 verification and pickle-file interception, metadata-based prompt/style replication, prompt library, gallery, night queue, LAN-only phone remote (off by default), and an environment doctor that checks the `sm_120` PyTorch kernel, pagefile, long paths, path hygiene and more.
+
+**Not included**: ComfyUI, WanGP, or any model weights. **Status**: backend logic is unit-tested against mocks; real Windows/GPU/ComfyUI/WanGP paths are **unverified until tested on your machine** (all marked「未验证，等本机实测」). This project uses **WanGP** (WanGP Community License 2.0) and discloses it in both the UI and documentation. License: MIT.
