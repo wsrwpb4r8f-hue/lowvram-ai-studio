@@ -102,6 +102,7 @@ jobs:
       - name: 建 Release（资产 + SHA256SUMS.txt 一起上传）
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
