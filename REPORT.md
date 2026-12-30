@@ -1,12 +1,27 @@
-# 低显存 AI 工作台（lowvram-ai-studio）— 交付报告（v4.1.0）
+# 低显存 AI 工作台（lowvram-ai-studio）— 交付报告（v4.2.0）
 
-> 版本：**v4.1.0（2026-12-30）** ← 基线 v4.0.0（GitHub Release `v4.0.0`，见下文「v4.0.0 交付摘要（存档）」）
-> 本版修复：Windows RTX 5070 8GB 真机实测 8 项 bug（安装器深度合并/备份、`_resolve_python` 严格校验、`flux3` CLIPLoader + 16 步、`is_ref2va` 识别 `fasth3_omni`/`omni`、`video.profile` 默认 4、缓存/临时纯 ASCII 路径、WanGP 版本探测 v24.00、job error 最后 40 行 traceback）
-> 发行包：`/workspace/lowvram-ai-studio-v4.1.0.zip`（SHA-256 见 `SHA256SUMS.txt`）
+> 版本：**v4.2.0（2026-12-30）** ← 基线 v4.1.0（GitHub Release `v4.1.0`，见下文存档）
+> 本版新增：**⚡ 一键模板**——首帧抄运镜 8 张卡（`minimax_h3_fasth3_omni` Ref2VA `image_refs` + `video_prompt_type="I"` + `profile 4`）与漫剧分镜 4 张卡（9:16 竖屏，直接展开成现有 `storyboard.py` 工程）；严格增量，不改现有核心逻辑与 v4.1.0 八项真机修复。
+> 发行包：`/workspace/lowvram-ai-studio-v4.2.0.zip`（SHA-256 见 `SHA256SUMS.txt`）
 
 ---
 
-## v4.1.0 真机修复摘要（本次）
+## v4.2.0 新增摘要（本次）
+
+1. **新模块 `app/oneclick_templates.py`**：
+   - 运镜模板 8 个（缓慢推近 / 电影拉远 / 左右摇移 / 360° 环绕 / 俯拍升起 / 一镜到底跟拍 / 希区柯克变焦 / 微手持呼吸感）：每个含 `id` / `name` / `description` / `motion_prompt_en` / `motion_prompt_zh` / `recommended_duration_s` / `recommended_steps=8` / `recommended_resolution=832x480` / `default_intensity` / `intensity_modifiers`（subtle / medium / strong，中英文）。
+   - 首帧图安全校验：上传 base64（magic 校验 + 25MB 上限）或目录内路径（解析符号链接后必须落在成品/数据/临时目录内，拒绝 `..` 穿越与越界路径 → HTTP 403）。
+   - `build_camera_move_payload()` 组装现有生视频任务 payload：`mode=i2v`、`model_type=minimax_h3_fasth3_omni`、`video_prompt_type="I"`、`profile="4"`、`steps=8`、`resolution=832x480`、`settings_preview`（由 `wangp_client.build_settings` 生成，含 `image_refs`）与 Ref2VA 六段式提示词；交给现有 `jobs.submit_video`（不绕过 GpuMutex / is_ref2va / OOM 重试）。
+   - 漫剧模板 4 个（都市反转 / 国风仙侠 / 校园甜宠 / 悬疑惊悚，3–4 镜，9:16）：风格锁 + 角色锁前缀、镜头景别与动作、台词节拍、每镜运镜卡配对（引用上面 preset id）、推荐 BGM 情绪与字幕样式建议；`expand_comic_preset()` 展开成现有 `storyboard.py` 工程结构。
+2. **`app/server.py` 新路由**：`GET /api/v2/oneclick/camera-presets`、`GET /api/v2/oneclick/comic-presets`、`POST /api/v2/oneclick/camera-move/build`、`POST /api/v2/oneclick/camera-move/launch`、`POST /api/v2/oneclick/comic-storyboard/build`、`POST /api/v2/oneclick/comic-storyboard/launch`（只有 `start=true` 才启动现有成片 pipeline；非回环未带令牌一律 401）。
+3. **`app/static/`**：新增「⚡ 一键模板」页（8 张运镜卡 + 首帧上传/路径 + 强度/时长/分辨率/步数/种子 + 「👀 只看参数与提示词」/「🎬 一键出片」；4 张漫剧卡 + 梗概/角色/镜头数 + 「🎞️ 一键生成漫剧分镜」/「📂 在成片里打开」+ 明确勾选框才立即开跑）。
+4. **小修补**：`storyboard.build_video_prompt` 用 `is_ref2va_model()` 识别 `fasth3_omni`，并优先用镜头上的 `camera_motion_en`；StoryboardRunner 的 Ref2VA 角色参考图判定同步用 `is_ref2va_model()`；成片页视频模型下拉补上 `minimax_h3_fasth3_omni`。
+5. **测试**：新增 `tests/test_v4_2_oneclick.py`；全套 pytest + `node --check app/static/app.js` 通过；版本号 4.2.0（`__init__.py` / `config.py` / `index.html` / spec / README / REPORT）。
+6. **诚实说明**：运镜模板靠结构化提示词 + `image_refs` 引导镜头运动；真正的骨架/光流 V2V 动作迁移需要额外 V2V 权重，本仓库不打包不下载；真实 GPU 路径未在沙盒实测。
+
+---
+
+## v4.1.0 真机修复摘要（存档）
 
 1. **安装器深度合并 & `.bak`**：已有 `config.local.json` 不覆盖，先备份（`备份/config.local.json.<ts>.bak` + `config.local.json.bak`），默认配置为底深度合并只补缺失键；保留 `comfyui.python`/`wangp.python`/`model_files`/`video`/`paths.*`；新装 `models_root` 优先探测 `<ComfyUI>/models`。
 2. **`_resolve_python` 严格失败**：显式 `comfyui.python`/`wangp.python` 缺失或缺 `yaml`(ComfyUI)/`torch`(WanGP) 时直接报错点名路径与模块，不再静默回退工作台 venv；补全 `../python_embeded`、`env_venv` 探测。

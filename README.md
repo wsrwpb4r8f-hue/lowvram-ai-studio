@@ -1,11 +1,20 @@
-# 低显存 AI 工作台（LowVRAM AI Studio）v4.1.0
+# 低显存 AI 工作台（LowVRAM AI Studio）v4.2.0
 
 > 面向 8GB 显存笔记本（RTX 5070 Laptop 8GB / Blackwell sm_120）的「本地 AI 生图生视频统一工作台」。
 > 全程中文、说人话：**选风格 → 写提示词 → 选画幅 → 出图/出视频/成片 → 配音配乐 → 后处理**，不用碰任何节点。
 > 桌面只多一个快捷方式「低显存AI工作台」，ComfyUI 和 WanGP 在后台各自独立运行，**不占 C 盘、不删旧文件**。
+> v4.2.0 新增 **⚡ 一键模板**：**首帧抄运镜**（8 张运镜卡 → `minimax_h3_fasth3_omni` Ref2VA 一键出片）与 **漫剧分镜**（4 张 9:16 竖屏卡片 → 现有 `storyboard.py` 工程一键展开）。
 > v4.1.0 已按 Windows RTX 5070 8GB 真机实测结果修复 8 项问题（安装器配置深度合并/备份、Python 严格校验、`flux3` CLIPLoader、FastH3 Omni `image_refs`、`video.profile`、纯英文缓存路径、WanGP 版本探测、错误日志 40 行 traceback）。
 
 **状态说明**：本仓库在无 Windows / 无 GPU 的云端沙盒中开发，后端核心逻辑用 pytest（Mock ComfyUI HTTP/WS、真实子进程假 WanGP CLI、**真实 ffmpeg 9.0 音视频合成 / 视频后处理 / loudnorm** 等）实测通过；**所有涉及本机 Windows / GPU / ComfyUI / WanGP / 真实音频模型权重的运行路径均未实测，界面与文档统一标注「未验证，等本机实测」**。
+
+## 🆕 v4.2.0 新增（⚡ 一键模板，严格增量：不改现有核心逻辑与 v4.1.0 八项真机修复）
+
+- 🎥 **首帧抄运镜（`app/oneclick_templates.py` + 前端「⚡ 一键模板」页）**：8 张精选运镜卡——**缓慢推近 / 电影拉远 / 左右摇移 / 360° 环绕 / 俯拍升起 / 一镜到底跟拍 / 希区柯克变焦 / 微手持呼吸感**。每张卡带 `id`、`name`、`description`、`motion_prompt_en`、`motion_prompt_zh`、`recommended_duration_s`、`recommended_steps=8`、`recommended_resolution=832x480`、`default_intensity` 与三档强度修饰（`subtle` / `medium` / `strong`，中英文都有）。选一张首帧图（上传，或填成品/数据/临时目录内的路径——经现有安全目录校验，拒绝 `..` 穿越与越界符号链接）+ 一张卡 → 组装 **Ref2VA 六段式**提示词 → 走**现有** `jobs.submit_video`（`minimax_h3_fasth3_omni` + `image_refs` + `video_prompt_type="I"` + `profile 4`；GpuMutex 显存互斥、`is_ref2va` 判定、OOM 重试全部保留）。
+- 🎞️ **漫剧分镜（9:16 竖屏一键工程）**：4 张起步卡——**都市反转**（打脸逆袭）、**国风仙侠**（氛围感开场）、**校园甜宠**（日常互动）、**悬疑惊悚**（夜色伏笔），各 3–4 镜。填一句梗概 + 角色描述 → 一键展开成现有 `storyboard.py` 工程：每镜都锁角色 / 风格一致性前缀，带台词节拍、景别、与运镜卡配对的 `camera_preset`（引用上面 8 张运镜卡）、推荐 BGM 情绪与字幕样式建议；默认只生成工程，只有明确传 `start=true` / 勾选「生成后立即开始逐镜跑」才启动现有成片 pipeline。
+- 🧭 **新增 API（沿现有 `/api/...` LAN 鉴权，非回环未带令牌一律 401）**：`GET /api/v2/oneclick/camera-presets`、`GET /api/v2/oneclick/comic-presets`、`POST /api/v2/oneclick/camera-move/build`、`POST /api/v2/oneclick/camera-move/launch`、`POST /api/v2/oneclick/comic-storyboard/build`、`POST /api/v2/oneclick/comic-storyboard/launch`。
+- 🧩 **小修补（增量、向后兼容）**：`storyboard.build_video_prompt` 也识别 `fasth3_omni` / `omni` 为 Ref2VA 六段式，并支持镜头上新的英文运镜描述 `camera_motion_en`；成片页视频模型下拉补上 `minimax_h3_fasth3_omni`。
+- 🧾 **诚实说明**：运镜模板通过结构化提示词 + `image_refs` 在 FastH3-Omni 上引导镜头运动；真正的骨架/光流级视频到视频（V2V）动作迁移需要额外的 V2V 权重，本仓库不打包也不下载。新增测试 `tests/test_v4_2_oneclick.py`（preset schema、强度修饰、路径穿越拒绝、FastH3-Omni payload 契约、漫剧一致性锁与运镜配对、LAN 鉴权）。
 
 ## 🆕 v4.1.0 修复（Windows RTX 5070 8GB 真机实测 8 项 bug，全部配回归测试）
 

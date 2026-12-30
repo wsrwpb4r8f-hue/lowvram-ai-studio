@@ -443,11 +443,11 @@ def test_smoke_api_endpoint(cfg, tmp_path):
 
 # ---------------- 版本 / 前端对齐 ----------------
 def test_version_and_static_alignment():
-    assert __version__ == "4.1.0" and VERSION == "4.1.0"
+    assert __version__ == "4.2.0" and VERSION == "4.2.0"
     root = Path(__file__).resolve().parent.parent
     html = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
     js = (root / "app" / "static" / "app.js").read_text(encoding="utf-8")
-    assert "v4.1.0" in html and 'data-tab="storyboard"' in html and 'data-tab="loras"' in html
+    assert "v4.2.0" in html and 'data-tab="storyboard"' in html and 'data-tab="loras"' in html
     for needle in ("/api/v2/storyboard/split", "/api/v2/loras", "/api/v2/reverse/backends", "/api/v2/bridge/setup-card", "/api/v2/experimental", "/api/v2/reverse/polish"):
         assert needle in js, needle
     assert "api/v2/bridge" in html and "bridgeEnabled" in html
@@ -461,4 +461,4 @@ def test_diagnostics_exclude_bridge_token_and_version(cfg):
     bundle = doctor.build_diagnostic_bundle(ctx.config, checks)
     text = json.dumps(bundle, ensure_ascii=False)
     assert "bridge-token-fixture-abc123" not in text and "civitai-key-fixture-xyz" not in text
-    assert bundle["app_version"] == "4.1.0" and bundle["secrets_included"] is False and bundle["bridge_token_included"] is False
+    assert bundle["app_version"] == "4.2.0" and bundle["secrets_included"] is False and bundle["bridge_token_included"] is False

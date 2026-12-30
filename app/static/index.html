@@ -11,7 +11,7 @@
     <div class="brand">
       <span class="logo">🎨</span>
       <div>
-        <div class="title">低显存 AI 工作台 <span class="badge-soft" id="verBadge">v4.1.0 · 未验证等本机实测</span></div>
+        <div class="title">低显存 AI 工作台 <span class="badge-soft" id="verBadge">v4.2.0 · 未验证等本机实测</span></div>
         <div class="sub">RTX 5070 8GB · 本地生图 / 生视频 / 成片 · 全程中文</div>
       </div>
     </div>
@@ -30,6 +30,7 @@
   <nav class="tabs" id="tabs">
     <button data-tab="image" class="active">🖼️ 生图</button>
     <button data-tab="video">🎬 生视频</button>
+    <button data-tab="oneclick">⚡ 一键模板</button>
     <button data-tab="storyboard">🎞️ 成片</button>
     <button data-tab="audio">🔊 配音配乐</button>
     <button data-tab="grid">🔬 参数矩阵</button>
@@ -373,7 +374,7 @@
         <div class="card">
           <h2>2. 生成与合成设置</h2>
           <div class="row wrap">
-            <label>视频模型 <select id="sbVideoModel"><option value="minimax_h3_fl2va_pruned">MiniMax H3 FL2VA Pruned（首帧图生视频）</option><option value="minimax_h3_ref2va_pruned">MiniMax H3 Ref2VA Pruned（参考图保角色，需参考图）</option></select></label>
+            <label>视频模型 <select id="sbVideoModel"><option value="minimax_h3_fl2va_pruned">MiniMax H3 FL2VA Pruned（首帧图生视频）</option><option value="minimax_h3_ref2va_pruned">MiniMax H3 Ref2VA Pruned（参考图保角色，需参考图）</option><option value="minimax_h3_fasth3_omni">MiniMax H3 FastH3-Omni（Ref2VA，8GB 实测）</option></select></label>
             <label>分辨率 <select id="sbResolution"><option value="832x480">832×480（8GB 推荐）</option><option value="640x384">640×384（最省）</option><option value="1280x720">1280×720（很紧）</option></select></label>
             <label>步数 <input id="sbSteps" type="number" value="8" min="1" max="50" style="width:70px" /></label>
             <label>通配符 <select id="sbWildcardMode"><option value="off">关闭</option><option value="random">随机（按镜头种子）</option><option value="sequential">顺序（按镜头序号）</option><option value="cartesian">笛卡尔</option></select></label>
@@ -406,6 +407,58 @@
       <div class="card" id="sbResult" style="display:none">
         <h2>4. 成片预览与导出</h2>
         <div id="sbAssembleBox"></div>
+      </div>
+    </section>
+
+    <!-- ============ 一键模板（v4.2.0） ============ -->
+    <section id="tab-oneclick" class="tab">
+      <div class="card">
+        <h2>⚡ 首帧抄运镜（FastH3-Omni · 一键出片）</h2>
+        <div class="hint">选一张首帧图 + 一张运镜卡片 → 一键出片。模型固定 <b>minimax_h3_fasth3_omni</b>（Ref2VA：<code>image_refs</code> + <code>video_prompt_type="I"</code>），默认 <b>profile 4</b> / 832×480 / 8 步（RTX 5070 8GB 实测档）。走原有生视频任务队列（显存互斥、OOM 重试、WanGP CLI 完全不变）。</div>
+        <div id="ocCameraCards" class="style-grid"></div>
+        <div class="row wrap">
+          <label>强度 <select id="ocIntensity"><option value="">跟随卡片默认</option><option value="subtle">轻柔</option><option value="medium">适中</option><option value="strong">强烈</option></select></label>
+          <label>时长 <select id="ocDuration"><option value="">跟随卡片推荐</option><option value="4">≈3.4 秒（81 帧）</option><option value="5">≈5 秒（124 帧）</option><option value="8">≈10 秒（241 帧，偏紧）</option></select></label>
+          <label>分辨率 <select id="ocResolution"><option value="832x480">832×480（8GB 推荐）</option><option value="640x384">640×384（最省）</option><option value="480x832">480×832（竖屏，未验证）</option></select></label>
+          <label>步数 <input id="ocSteps" type="number" value="8" min="1" max="50" style="width:70px" /></label>
+          <label>种子 <input id="ocSeed" type="number" placeholder="留空随机" style="width:110px" /></label>
+        </div>
+        <div class="row wrap">
+          <label class="upload-box">上传首帧图 <input type="file" id="ocFirstFrame" accept="image/*" /></label>
+          <label>或填首帧图路径（仅限成品 / 数据 / 临时目录内） <input id="ocFirstFramePath" placeholder="例如 E:\成品\...\first.png（可选）" style="min-width:260px" /></label>
+        </div>
+        <label>主体 / 场景补充描述（可选，中英文皆可） <textarea id="ocSubject" rows="2" placeholder="例如：穿黑色风衣的年轻女子，雨夜霓虹街头"></textarea></label>
+        <div class="row wrap">
+          <button class="btn primary" id="btnOcCameraLaunch">🎬 一键出片</button>
+          <button class="btn ghost" id="btnOcCameraPreview">👀 只看参数与提示词</button>
+        </div>
+        <div id="ocCameraOut" class="hint"></div>
+        <details class="adv">
+          <summary>诚实说明</summary>
+          <div class="hint">运镜模板通过结构化提示词 + <code>image_refs</code> 在 FastH3-Omni 上引导镜头运动；真正的骨架 / 光流级视频到视频（V2V）动作迁移需要额外的 V2V 权重，本仓库不打包也不下载。所有真实 GPU 路径未在沙盒实测，等本机实测。</div>
+        </details>
+      </div>
+      <div class="card">
+        <h2>🎞️ 漫剧分镜（9:16 竖屏 · 一键生成）</h2>
+        <div class="hint">选一张漫剧卡片 + 写一句梗概和角色描述 → 一键展开成现有「成片」工程（角色/风格一致性锁前缀 + 台词节拍 + 每镜运镜配对 + BGM 情绪与字幕样式建议）。默认只生成工程不自动开跑；勾选下面的复选框才会立即启动逐镜生成。</div>
+        <div id="ocComicCards" class="style-grid"></div>
+        <label>一句话梗概 / 剧情 <textarea id="ocPremise" rows="2" placeholder="例如：被当众解雇的实习生，三分钟后让整栋楼的人刮目相看"></textarea></label>
+        <label>角色描述（外貌 / 服装，可选，越具体越稳） <textarea id="ocCharacter" rows="2" placeholder="例如：22 岁短黑发女生，白衬衫黑西裤，胸牌挂在腰间"></textarea></label>
+        <div class="row wrap">
+          <label>镜头数 <select id="ocShotCount"><option value="">跟随卡片（3–4 镜）</option><option value="3">3 镜</option><option value="4">4 镜</option></select></label>
+          <label>片名 <input id="ocComicTitle" placeholder="留空自动" /></label>
+          <label class="check"><input type="checkbox" id="ocComicStart" /> 生成后立即开始逐镜跑（ComfyUI 出首帧 → WanGP FastH3-Omni 生视频）</label>
+        </div>
+        <div class="row wrap">
+          <button class="btn primary" id="btnOcComicBuild">🎞️ 一键生成漫剧分镜</button>
+          <button class="btn ghost" id="btnOcComicOpen">📂 在「成片」里打开</button>
+        </div>
+        <div id="ocComicOut" class="hint"></div>
+        <div id="ocComicExtra" class="hint"></div>
+        <details class="adv">
+          <summary>诚实说明</summary>
+          <div class="hint">漫剧分镜直接复用现有 storyboard.py 流程（逐镜 ComfyUI 出首帧 → WanGP 图生视频 → ffmpeg 合成）。BGM 情绪与字幕样式是随工程保存的建议（内置烧录仍用默认白字黑描边样式）；真实 GPU 路径未验证，等本机实测。</div>
+        </details>
       </div>
     </section>
 

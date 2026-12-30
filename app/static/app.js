@@ -45,6 +45,12 @@
     paletteItems: [],
     paletteSel: 0,
     wildcardLibs: [],
+    // ---- v4.2 ----
+    ocCameraPresets: [],
+    ocComicPresets: [],
+    ocCameraSel: "",
+    ocComicSel: "",
+    ocLastProjectId: "",
   };
 
   const MEDIA = (p) => "/api/v2/media/file?path=" + encodeURIComponent(p || "");
@@ -107,6 +113,7 @@
       if (b.dataset.tab === "replicate") loadReverseBackends();
       if (b.dataset.tab === "loras") scanLoras();
       if (b.dataset.tab === "storyboard") { loadSbList(); loadSbChars(); }
+      if (b.dataset.tab === "oneclick") loadOneclick();
       if (b.dataset.tab === "audio") loadAudioTab();
       if (b.dataset.tab === "grid") loadGridTab();
       if (b.dataset.tab === "post") loadPostTab();
@@ -1537,6 +1544,140 @@
     const cp = $("#btnSbCopyCmd");
     if (cp) cp.addEventListener("click", async () => { try { await navigator.clipboard.writeText((a.commands || []).join("\n\n")); toast("已复制合成命令"); } catch (e) { toast("复制失败，请手动选中复制", false); } });
   }
+
+  // ================= v4.2.0：一键模板（首帧抄运镜 / 漫剧分镜） =================
+  function ocIntensityZh(v) { return ({ subtle: "轻柔", medium: "适中", strong: "强烈" })[v] || v || ""; }
+  function ocCurrentCamera() { return (state.ocCameraPresets || []).find((p) => p.id === state.ocCameraSel) || (state.ocCameraPresets || [])[0] || null; }
+  function renderOcCameraCards() {
+    const box = $("#ocCameraCards");
+    if (!box) return;
+    box.innerHTML = (state.ocCameraPresets || []).map((p) =>
+      '<div class="style-card' + (p.id === state.ocCameraSel ? " active" : "") + '" data-id="' + esc(p.id) + '">' +
+      '<div class="ico">' + esc(p.icon || "🎥") + '</div><div class="nm">' + esc(p.name) + '</div>' +
+      '<div class="tag">' + esc(p.description) + '</div>' +
+      '<div class="tag">推荐：' + esc(p.recommended_duration_s) + " 秒 · " + esc(p.recommended_steps) + " 步 · " + esc(p.recommended_resolution) + " · 默认强度 " + esc(ocIntensityZh(p.default_intensity)) + '</div></div>'
+    ).join("");
+    $$("#ocCameraCards .style-card").forEach((el) => el.addEventListener("click", () => { state.ocCameraSel = el.dataset.id; renderOcCameraCards(); }));
+  }
+  function renderOcComicCards() {
+    const box = $("#ocComicCards");
+    if (!box) return;
+    box.innerHTML = (state.ocComicPresets || []).map((p) =>
+      '<div class="style-card' + (p.id === state.ocComicSel ? " active" : "") + '" data-id="' + esc(p.id) + '">' +
+      '<div class="ico">' + esc(p.icon || "🎞️") + '</div><div class="nm">' + esc(p.name) + '</div>' +
+      '<div class="tag">' + esc(p.tagline) + '</div>' +
+      '<div class="tag">' + esc(p.description) + '</div>' +
+      '<div class="tag">BGM：' + esc((p.bgm_mood || {}).name_zh || "—") + ' · 字幕：' + esc((p.subtitle_style || {}).name_zh || "—") + '</div></div>'
+    ).join("");
+    $$("#ocComicCards .style-card").forEach((el) => el.addEventListener("click", () => { state.ocComicSel = el.dataset.id; renderOcComicCards(); }));
+  }
+  async function loadOneclick() {
+    try {
+      if (!state.ocCameraPresets.length) {
+        const r = await api("/api/v2/oneclick/camera-presets");
+        state.ocCameraPresets = r.items || [];
+      }
+      if (!state.ocCameraSel && state.ocCameraPresets.length) state.ocCameraSel = state.ocCameraPresets[0].id;
+      renderOcCameraCards();
+      if (!state.ocComicPresets.length) {
+        const r2 = await api("/api/v2/oneclick/comic-presets");
+        state.ocComicPresets = r2.items || [];
+      }
+      if (!state.ocComicSel && state.ocComicPresets.length) state.ocComicSel = state.ocComicPresets[0].id;
+      renderOcComicCards();
+    } catch (e) { toast("读取一键模板失败：" + e.message, false); }
+  }
+  async function ocCameraBuildOrLaunch(launch) {
+    if (!state.ocCameraSel) await loadOneclick();
+    if (!state.ocCameraSel) return toast("还没有读取到运镜模板", false);
+    const payload = {
+      preset_id: state.ocCameraSel,
+      subject: ($("#ocSubject") && $("#ocSubject").value.trim()) || "",
+      intensity: ($("#ocIntensity") && $("#ocIntensity").value) || null,
+      duration_s: ($("#ocDuration") && $("#ocDuration").value) || null,
+      resolution: ($("#ocResolution") && $("#ocResolution").value) || null,
+      steps: ($("#ocSteps") && $("#ocSteps").value) ? Number($("#ocSteps").value) : null,
+      seed: ($("#ocSeed") && $("#ocSeed").value !== "") ? Number($("#ocSeed").value) : null,
+    };
+    const f = $("#ocFirstFrame") && $("#ocFirstFrame").files[0];
+    const fp = ($("#ocFirstFramePath") && $("#ocFirstFramePath").value.trim()) || "";
+    try {
+      if (f) payload.image_b64 = await fileToDataUrl(f);
+      else if (fp) payload.image_path = fp;
+      else return toast("请上传首帧图，或填成品/数据/临时目录里的首帧图路径", false);
+      const path = launch ? "/api/v2/oneclick/camera-move/launch" : "/api/v2/oneclick/camera-move/build";
+      const r = await api(path, { method: "POST", body: payload });
+      const p = r.payload || {};
+      const oc = p.oneclick || {};
+      const sp = p.settings_preview || {};
+      $("#ocCameraOut").innerHTML =
+        "运镜：<b>" + esc((r.preset && r.preset.name) || oc.preset_name || "") + "</b> · 强度 " + esc(oc.intensity_label || oc.intensity || "") +
+        " · " + esc(p.resolution) + " · " + esc(p.frames) + " 帧 · " + esc(p.steps) + " 步 · profile " + esc(p.profile) +
+        " · 模型 " + esc(p.model_type) + " · video_prompt_type=" + esc(p.video_prompt_type) +
+        " · settings_preview.image_refs " + esc((sp.image_refs || []).length) + " 张" +
+        '<pre class="code-box">' + esc(p.prompt || "") + '</pre>' +
+        '<div class="hint">' + esc(r.honest_note || oc.honest_note || "") + '</div>';
+      if (launch && r.job) {
+        state.vidJobId = r.job.id;
+        switchTab("video");
+        $("#vidJobCard").style.display = "block";
+        $("#btnCancelVideo").disabled = false;
+        pollVideoJob();
+        toast("已提交一键运镜任务：" + ((r.preset && r.preset.name) || ""));
+      } else if (!launch) {
+        toast("已生成参数与提示词预览（未提交任务）");
+      }
+    } catch (e) { toast(e.message, false); }
+  }
+  async function ocComicBuild(start) {
+    if (!state.ocComicSel) await loadOneclick();
+    if (!state.ocComicSel) return toast("还没有读取到漫剧模板", false);
+    const payload = {
+      preset_id: state.ocComicSel,
+      premise: ($("#ocPremise") && $("#ocPremise").value.trim()) || "",
+      character: ($("#ocCharacter") && $("#ocCharacter").value.trim()) || "",
+      shot_count: ($("#ocShotCount") && $("#ocShotCount").value) ? Number($("#ocShotCount").value) : null,
+      title: ($("#ocComicTitle") && $("#ocComicTitle").value.trim()) || "",
+      start: !!start,
+    };
+    try {
+      const path = start ? "/api/v2/oneclick/comic-storyboard/launch" : "/api/v2/oneclick/comic-storyboard/build";
+      const r = await api(path, { method: "POST", body: payload });
+      const p = r.project || {};
+      state.ocLastProjectId = p.id || "";
+      const c = p.comic || {};
+      const scenes = p.scenes || [];
+      $("#ocComicOut").innerHTML =
+        "已生成工程 <b>" + esc(p.id) + "</b>（" + esc(p.title) + "）· " + esc(scenes.length) + " 镜 · " + esc(p.aspect) +
+        " · 模型 " + esc((p.video || {}).model_type) + " / profile " + esc((p.video || {}).profile) +
+        (r.started ? " · <b>已开始逐镜生成</b>" : " · 尚未开跑") +
+        "<br>运镜配对：" + scenes.map((s, i) => "镜" + (i + 1) + " " + esc(s.camera || "") + "（" + esc(s.camera_preset || "") + "）").join(" · ");
+      $("#ocComicExtra").innerHTML =
+        "BGM 情绪建议：" + esc((c.bgm_mood || {}).name_zh || "—") + "（" + esc((c.bgm_mood || {}).prompt_en || "") + "）<br>" +
+        "字幕样式建议：" + esc((c.subtitle_style || {}).name_zh || "—") + " — " + esc((c.subtitle_style || {}).description_zh || "") + "<br>" +
+        "每镜已自动带角色 / 风格一致性锁前缀，台词已写入各镜字幕。<br>" +
+        esc(r.honest_note || r.note || "");
+      toast(r.started ? "已开始逐镜生成（成片页可看进度）" : "已生成漫剧分镜工程，可在「成片」里查看与开始");
+      if (start && r.started) openOcComicProject(true);
+    } catch (e) { toast(e.message, false); }
+  }
+  function openOcComicProject(started) {
+    const pid = state.ocLastProjectId;
+    if (!pid) return toast("还没有生成过漫剧工程", false);
+    switchTab("storyboard");
+    setTimeout(async () => {
+      try {
+        await loadSbList();
+        const sel = $("#sbProjects");
+        if (sel) { sel.value = pid; sel.dispatchEvent(new Event("change")); }
+        if (started) { pollSb(); setTimeout(pollSb, 1500); }
+      } catch (e) { /* ignore */ }
+    }, 120);
+  }
+  $("#btnOcCameraPreview") && $("#btnOcCameraPreview").addEventListener("click", () => ocCameraBuildOrLaunch(false));
+  $("#btnOcCameraLaunch") && $("#btnOcCameraLaunch").addEventListener("click", () => ocCameraBuildOrLaunch(true));
+  $("#btnOcComicBuild") && $("#btnOcComicBuild").addEventListener("click", () => ocComicBuild(!!($("#ocComicStart") && $("#ocComicStart").checked)));
+  $("#btnOcComicOpen") && $("#btnOcComicOpen").addEventListener("click", () => openOcComicProject(false));
 
   // ================= v2.0：AgentDeck 桥接设置 =================
   async function loadBridgeConfig() {

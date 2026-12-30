@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, doctor, error_translator, experimental, prompt_tools, setup_wizard, storyboard, wildcards
+from . import __version__, doctor, error_translator, experimental, oneclick_templates, prompt_tools, setup_wizard, storyboard, wildcards
 from .agentdeck_bridge import BridgeState, build_bridge_router
 from .audio_pipeline import AudioPipeline, AudioRegistry
 from .backup_center import BackupCenter, BackupError
@@ -1714,6 +1714,152 @@ def create_app(config: Config | None = None, ctx: AppContext | None = None) -> F
         except BackupError as exc:
             raise HTTPException(400, str(exc))
         return FileResponse(str(p), filename=p.name, media_type="application/zip")
+
+    # ---------------- v4.2.0：一键模板（首帧抄运镜 / 漫剧分镜） ----------------
+    def _oneclick_public_payload(built: dict) -> dict:
+        """接口回显用：去掉超大的 image_b64，只留长度。"""
+        out = dict(built)
+        b64 = out.pop("image_b64", "") or ""
+        out["image_b64_bytes"] = len(b64)
+        return out
+
+    def _oneclick_build_camera(payload: dict) -> dict:
+        payload = payload if isinstance(payload, dict) else {}
+        try:
+            return oneclick_templates.build_camera_move_payload(
+                str(payload.get("preset_id") or ""),
+                image_path=payload.get("image_path") or None,
+                image_b64=payload.get("image_b64") or None,
+                allowed_roots=_media_roots(),
+                resolution=payload.get("resolution") or None,
+                duration_s=payload.get("duration_s"),
+                steps=payload.get("steps"),
+                intensity=payload.get("intensity"),
+                subject=str(payload.get("subject") or ""),
+                scene=str(payload.get("scene") or ""),
+                extra=str(payload.get("extra") or payload.get("user_prompt") or ""),
+                seed=payload.get("seed"),
+                profile=payload.get("profile") or oneclick_templates.DEFAULT_PROFILE,
+                fps=payload.get("fps") or oneclick_templates.DEFAULT_FPS,
+            )
+        except oneclick_templates.PathBlockedError as exc:
+            raise HTTPException(403, str(exc))
+        except oneclick_templates.OneClickError as exc:
+            raise HTTPException(400, str(exc))
+
+    def _oneclick_build_comic(payload: dict) -> dict:
+        payload = payload if isinstance(payload, dict) else {}
+        try:
+            base_seed = int(payload.get("base_seed") or 100001)
+        except Exception:
+            raise HTTPException(400, "base_seed 必须是整数")
+        try:
+            proj = oneclick_templates.expand_comic_preset(
+                str(payload.get("preset_id") or ""),
+                premise=str(payload.get("premise") or payload.get("storyline") or ""),
+                character=str(payload.get("character") or ""),
+                shot_count=payload.get("shot_count"),
+                title=str(payload.get("title") or ""),
+                base_seed=base_seed,
+                intensity=payload.get("intensity"),
+            )
+        except oneclick_templates.OneClickError as exc:
+            raise HTTPException(400, str(exc))
+        context.storyboards.save(proj)
+        try:
+            active = context.projects.active_id()
+            if active:
+                context.projects.bind_storyboard(active, proj["id"])
+        except Exception:
+            pass
+        return proj
+
+    @app.get("/api/v2/oneclick/camera-presets")
+    async def v42_oneclick_camera_presets():
+        return {
+            "items": oneclick_templates.list_camera_presets(),
+            "intensities": [
+                {"id": k, "name": oneclick_templates.INTENSITY_LABELS[k]["zh"]} for k in oneclick_templates.INTENSITY_CHOICES
+            ],
+            "defaults": {
+                "model_type": oneclick_templates.FASTH3_OMNI_MODEL,
+                "profile": oneclick_templates.DEFAULT_PROFILE,
+                "steps": oneclick_templates.DEFAULT_STEPS,
+                "resolution": oneclick_templates.DEFAULT_RESOLUTION,
+                "fps": oneclick_templates.DEFAULT_FPS,
+            },
+            "honest_note": oneclick_templates.HONEST_NOTE,
+            "unverified": True,
+        }
+
+    @app.get("/api/v2/oneclick/comic-presets")
+    async def v42_oneclick_comic_presets():
+        return {
+            "items": oneclick_templates.list_comic_presets(),
+            "aspect": "9:16",
+            "honest_note": oneclick_templates.COMIC_HONEST_NOTE,
+            "unverified": True,
+        }
+
+    @app.post("/api/v2/oneclick/camera-move/build")
+    async def v42_oneclick_camera_build(payload: dict):
+        built = _oneclick_build_camera(payload)
+        oc = built.get("oneclick") or {}
+        return {
+            "ok": True,
+            "preset": oneclick_templates.get_camera_preset(oc.get("preset_id", "")),
+            "payload": _oneclick_public_payload(built),
+            "honest_note": oneclick_templates.HONEST_NOTE,
+            "unverified": True,
+        }
+
+    @app.post("/api/v2/oneclick/camera-move/launch")
+    async def v42_oneclick_camera_launch(payload: dict):
+        built = _oneclick_build_camera(payload)
+        # 走现有生视频任务路径：GpuMutex 显存互斥 / is_ref2va 判定 / OOM 重试全部保留
+        job = context.jobs.submit_video(built)
+        oc = built.get("oneclick") or {}
+        return {
+            "ok": True,
+            "job": job.to_dict(full=False),
+            "preset": oneclick_templates.get_camera_preset(oc.get("preset_id", "")),
+            "payload": _oneclick_public_payload(built),
+            "honest_note": oneclick_templates.HONEST_NOTE,
+            "unverified": True,
+        }
+
+    @app.post("/api/v2/oneclick/comic-storyboard/build")
+    async def v42_oneclick_comic_build(payload: dict):
+        proj = _oneclick_build_comic(payload)
+        return {
+            "ok": True,
+            "project": proj,
+            "started": False,
+            "honest_note": oneclick_templates.COMIC_HONEST_NOTE,
+            "unverified": True,
+        }
+
+    @app.post("/api/v2/oneclick/comic-storyboard/launch")
+    async def v42_oneclick_comic_launch(payload: dict):
+        payload = payload if isinstance(payload, dict) else {}
+        proj = _oneclick_build_comic(payload)
+        pid = proj["id"]
+        started = False
+        # 只有明确传 start=true 才启动现有成片 pipeline（避免误触发起长任务）
+        if payload.get("start") is True:
+            if pid in context.storyboard_runner.running:
+                raise HTTPException(409, "该工程正在运行")
+            task = asyncio.create_task(context.storyboard_runner.run(pid))
+            context.storyboard_tasks[pid] = task
+            started = True
+        return {
+            "ok": True,
+            "project": proj,
+            "started": started,
+            "note": "后台逐镜运行中：ComfyUI 出首帧 → WanGP 图生视频；轮询 GET /api/v2/storyboard/projects/{id} 看进度" if started else "已保存为成片工程，尚未开始逐镜生成",
+            "honest_note": oneclick_templates.COMIC_HONEST_NOTE,
+            "unverified": True,
+        }
 
     # ---------------- 前端静态 ----------------
     app.include_router(build_bridge_router(context))

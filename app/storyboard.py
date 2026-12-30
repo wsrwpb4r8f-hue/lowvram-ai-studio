@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from . import prompt_tools
+from .wangp_client import is_ref2va_model
 
 SHOT_TYPES = ["远景", "全景", "中景", "近景", "特写"]
 CAMERA_MOVES = ["缓慢推近", "横向平移", "固定机位", "轻微手持跟随", "缓慢拉远", "环绕移动"]
@@ -226,11 +227,13 @@ def build_video_prompt(scene: dict, project: dict, model_type: str | None = None
     desc_en = _en(scene.get("prompt") or scene.get("zh") or "")
     shot_type = scene.get("shot_type", "")
     camera = scene.get("camera", "")
+    # v4.2.0：一键漫剧分镜会在镜头上写入英文运镜描述（camera_motion_en）；老工程没有则沿用 camera
+    camera_desc = scene.get("camera_motion_en") or camera or "slow push-in"
     sound = "natural ambient sound"
     music = "N/A"
     if scene.get("subtitle"):
         sound = f"dialogue: <d>[Chinese] {scene['subtitle']}</d>; ambience around"
-    if "ref2va" in mt:
+    if is_ref2va_model(mt):
         subject = ch.get("subject_definition") or (
             f"<Subject 1> is {ch.get('prompt_en') or _en(ch.get('name', 'the main character')) or 'the main character'} from <Picture 1>."
             if ch.get("ref_image_path") or ch.get("prompt_en")
@@ -238,10 +241,10 @@ def build_video_prompt(scene: dict, project: dict, model_type: str | None = None
         )
         summary = f"[reference generation] {_en(project.get('title', 'A short film')) or 'A short film'} — one shot in a multi-shot sequence; keep <Subject 1> consistent with the character reference."
         retention = "<Subject 1> (appears in [Shot 1]): fully_preserved - identity, face, hairstyle and costume are retained; the new scene action, camera and environment are generated."
-        dd = f"{shot_type} shot, {desc_en}. Camera: {camera or 'slow push-in'}. Single continuous shot, consistent lighting and style with the previous shots."
+        dd = f"{shot_type} shot, {desc_en}. Camera: {camera_desc}. Single continuous shot, consistent lighting and style with the previous shots."
         return build_ref2va_prompt(subject_definition=subject, summary=summary, retention=retention, detailed_description=dd, soundscape=sound, music=music)
     # FL2VA（首帧图生视频）
-    dd = f"{shot_type} shot, {desc_en}. Camera: {camera or 'slow push-in'}. The first frame is anchored to <Picture 1>; keep motion natural and identity consistent."
+    dd = f"{shot_type} shot, {desc_en}. Camera: {camera_desc}. The first frame is anchored to <Picture 1>; keep motion natural and identity consistent."
     return build_fl2va_prompt(description=dd, soundscape=sound, music=music)
 
 
@@ -785,7 +788,7 @@ class StoryboardRunner:
                         }
                         ch = proj.get("character") or {}
                         ref = ch.get("ref_image_path") or ""
-                        if "ref2va" in str(req["model_type"]).lower() and ref and Path(ref).exists():
+                        if is_ref2va_model(str(req["model_type"])) and ref and Path(ref).exists():
                             req["ref_images_b64"] = ["data:image/png;base64," + base64.b64encode(Path(ref).read_bytes()).decode()]
                             req["video_prompt_type"] = "I"
                         res = await self.video_fn(req)
