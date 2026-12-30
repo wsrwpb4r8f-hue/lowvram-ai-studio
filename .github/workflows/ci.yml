@@ -1,0 +1,77 @@
+name: CI
+
+# v3.0.0：每次 push / PR 都跑全套检查（本沙盒里逐条真跑过，GitHub 侧未实测）
+# 1) pytest 全套（含真实 ffmpeg 端到端：Ubuntu runner 自带 ffmpeg）
+# 2) 前端 JS 语法（node --check）
+# 3) .bat / .ps1 编码与换行、零删除检查
+# 4) 干净发行包：打包 → 解压到临时目录 → 复跑全套 pytest → 校验 SHA256SUMS.txt
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 安装系统依赖（ffmpeg / ffprobe / 中文字体）
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-wqy-zenhei
+
+      - name: 安装 Python 依赖
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: "仓库干净性检查（不允许 https: 之类残留、config.local.json）"
+        run: python scripts/package_release.py --verify-only
+
+      - name: 前端 JS 语法检查
+        run: node --check app/static/app.js
+
+      - name: 后端全套测试（pytest）
+        run: python -m pytest -q
+
+      - name: 打包干净发行包
+        run: python scripts/package_release.py --out dist
+
+      - name: 解压发行包并复跑全套测试 + 校验 SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -c SHA256SUMS.txt
+          mkdir -p unpack
+          python - <<'PY'
+          import zipfile, pathlib
+          z = zipfile.ZipFile([p for p in pathlib.Path('.').glob('*.zip')][0])
+          z.extractall('unpack')
+          print('extracted', len(z.namelist()), 'entries')
+          PY
+          cd unpack/lowvram-ai-studio
+          sha256sum -c SHA256SUMS.txt
+          python -m pytest -q
+
+      - name: 上传发行包
+        uses: actions/upload-artifact@v4
+        with:
+          name: lowvram-ai-studio-zip
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          retention-days: 14
