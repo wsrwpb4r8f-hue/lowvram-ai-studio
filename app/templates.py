@@ -9,7 +9,7 @@
   https://docs.comfy.org/tutorials/flux/flux-2-klein
 - FLUX.2 [klein] 9B / FLUX 3 Image Klein：非商用许可 / 显存需求高，8GB 不推荐。
 - SDXL Base 1.0：CreativeML OpenRAIL++-M，~6.9GB fp16，8GB 甜点 ~1MP。
-  **v4.3.0 起不再作为默认推荐**（宝宝本机已删除 SDXL 腾出 11.25GB）：默认模板与推荐列表全部改走
+  **v4.3.0 起不再作为默认推荐**（本机已删除 SDXL 腾出 11.25GB）：默认模板与推荐列表全部改走
   FLUX.2/3 Klein；`MODEL_FACTS["sdxl_base"]` / `animagine_xl_4` / `sdxl_checkpoint` 保留作旧配置兼容，
   读取旧配置不报错，但不再出现在默认模板与推荐清单。
 - RealESRGAN_x4plus.pth：BSD-3-Clause（可商用，默认放大模型）。

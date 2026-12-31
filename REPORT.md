@@ -1,12 +1,12 @@
-# 低显存 AI 工作台（lowvram-ai-studio）— 交付报告（v4.3.0 骨架）
+# 低显存 AI 工作台（lowvram-ai-studio）— 交付报告（v4.3.0）
 
-> 版本：**v4.3.0 候选（2026-12-30，本地开发分支 `feat/v4.3-skeleton`，未推送 / 未打 tag / 未发布）** ← 基线 v4.2.0
-> 本版：去 SDXL 默认引用、32 张全链路提示词卡片、Qwen-Image-Edit-2511 / SeedVR2 3B / RIFE v4.26 / Qwen3-TTS 1.7B-CustomVoice 严格串行；已回填 2026-12-30 晚（#105）与 2026-12-31（#209 / #226 / #229 / #241）RTX 5070 8GB 真机实测（`verified_real_device`）：FastH3-Omni 步数、LoRA 权重、Qwen-Image-Edit-2511、Kokoro v1.1-zh、flux3 步数、SeedVR2 3B 放大、RIFE v4.26 补帧均已定版；仅 Qwen3-TTS 真机推理未回传，诚实保留 `pending_real_device_test`（#238 口径：Kokoro 已是正式中文配音路线，不阻塞 v4.3.0；等宝宝批准后再推 main / 发版）。
+> 版本：**v4.3.0 正式发布（2026-12-31，tag `v4.3.0`）** ← 基线 v4.2.0
+> 本版：去 SDXL 默认引用、32 张全链路提示词卡片、Qwen-Image-Edit-2511 / SeedVR2 3B / RIFE v4.26 / Qwen3-TTS 1.7B-CustomVoice 严格串行；已回填 2026-12-30 晚（#105）与 2026-12-31（#209 / #226 / #229 / #241）RTX 5070 8GB 真机实测（`verified_real_device`）：FastH3-Omni 步数、LoRA 权重、Qwen-Image-Edit-2511、Kokoro v1.1-zh、flux3 步数、SeedVR2 3B 放大、RIFE v4.26 补帧均已定版；仅 Qwen3-TTS 真机推理未回传，诚实保留 `pending_real_device_test`（#238 口径：Kokoro 已是正式中文配音路线，不阻塞 v4.3.0）。
 > 发行包：无（本次不打包、不改旧 v4.2.0 等 zip）
 
 ---
 
-## v4.3.0 骨架摘要（本次）
+## v4.3.0 摘要（本次）
 
 1. **清除 SDXL 默认引用**：`app/templates.py` 的二次元 / 国风模板改用 FLUX.2/3 Klein（`flux2_klein_4b`）、所有默认模板 `fallback_model_keys` 清空；`app/model_center.py` 默认下载推荐清单移除 `sdxl_base` / `animagine_xl_4`；前端生图引擎下拉移除 SDXL。`MODEL_FACTS["sdxl_base"]` / `animagine_xl_4` / `sdxl_checkpoint` 保留 `legacy_compat` 兼容读取，不报错但不再默认推荐。
 2. **32 张全链路提示词卡片**：新增只读模块 `app/prompt_cards.py`（生图 8 / 运镜 10 / 漫剧 7 / 声音 5 / 秘籍 2，原文照搬 `mini-apps/ai-prompt-deck/index.html`），每张带 `fill_target`；新增只读路由 `GET /api/v2/prompt-cards`（支持 `cat` / `q`）与 `GET /api/v2/prompt-cards/{card_id}`，沿用现有 LAN 鉴权；前端「⚡ 一键模板」页新增卡片区，可一键填入生图 / 生视频 / 成片剧本 / 配音语气 / BGM 提示词框。

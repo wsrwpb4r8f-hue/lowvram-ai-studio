@@ -3,10 +3,10 @@
 > 面向 8GB 显存笔记本（RTX 5070 Laptop 8GB / Blackwell sm_120）的「本地 AI 生图生视频统一工作台」。
 > 全程中文、说人话：**选风格 → 写提示词 → 选画幅 → 出图/出视频/成片 → 配音配乐 → 后处理**，不用碰任何节点。
 > 桌面只多一个快捷方式「低显存AI工作台」，ComfyUI 和 WanGP 在后台各自独立运行，**不占 C 盘、不删旧文件**。
-> v4.3.0 候选（本地开发版，未推送 / 未打 tag）：彻底移除 SDXL 默认引用、内置 32 张全链路提示词卡片、接入 Qwen-Image-Edit-2511 改图 / SeedVR2 3B 原生放大 / RIFE v4.26 补帧 / Qwen3-TTS 1.7B-CustomVoice 严格串行；2026-12-30 晚（#105）与 2026-12-31（#209 / #226 / #229 / #241）RTX 5070 8GB 真机实测已回填（`verified_real_device`）：FastH3-Omni 步数、LoRA 权重、Qwen-Image-Edit-2511、Kokoro v1.1-zh、flux3 步数、SeedVR2 3B 放大、RIFE v4.26 补帧均已定版；仅 Qwen3-TTS 真机推理未回传，诚实保留 `pending_real_device_test`（#238 口径：Kokoro 已是正式中文配音路线，不阻塞 v4.3.0）。
+> v4.3.0（2026-12-31 正式发布）：彻底移除 SDXL 默认引用、内置 32 张全链路提示词卡片、接入 Qwen-Image-Edit-2511 改图 / SeedVR2 3B 原生放大 / RIFE v4.26 补帧 / Qwen3-TTS 1.7B-CustomVoice 严格串行；2026-12-30 晚（#105）与 2026-12-31（#209 / #226 / #229 / #241）RTX 5070 8GB 真机实测已回填（`verified_real_device`）：FastH3-Omni 步数、LoRA 权重、Qwen-Image-Edit-2511、Kokoro v1.1-zh、flux3 步数、SeedVR2 3B 放大、RIFE v4.26 补帧均已定版；仅 Qwen3-TTS 真机推理未回传，诚实保留 `pending_real_device_test`（#238 口径：Kokoro 已是正式中文配音路线，不阻塞 v4.3.0）。
 > v4.2.0 新增 **⚡ 一键模板**：**首帧抄运镜**（8 张运镜卡 → `minimax_h3_fasth3_omni` Ref2VA 一键出片）与 **漫剧分镜**（4 张 9:16 竖屏卡片 → 现有 `storyboard.py` 工程一键展开）。
 
-## 🆕 v4.3.0 骨架（本地未发布）
+## 🆕 v4.3.0 新能力
 
 - **SDXL 默认引用清零**：二次元 / 国风模板改用 FLUX.2/3 Klein；默认模板与模型中心推荐清单不再出现 SDXL（`MODEL_FACTS["sdxl_base"]` / `sdxl_checkpoint` 保留旧配置兼容读取）。
 - **32 张全链路提示词卡片**：`app/prompt_cards.py`（生图 8 / 运镜 10 / 漫剧 7 / 声音 5 / 秘籍 2，原文来自 `ai-prompt-deck`）；只读 API `GET /api/v2/prompt-cards`、`GET /api/v2/prompt-cards/{id}`；前端「⚡ 一键模板」页新增卡片区，支持一键填入生图/生视频/成片剧本/配音语气/BGM 提示词框。
