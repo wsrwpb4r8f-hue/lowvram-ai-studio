@@ -221,7 +221,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "attn": "sdpa",  # v4.3.0：Windows 免编译 flash-attn，固定 sdpa
         },
         "kokoro": {
-            "python": "",
+            "python": "",  # 装了 kokoro 的 python.exe（可选；留空自动探测独立 venv / 主 venv）
+            "venv": "",  # 独立 Kokoro 环境目录（可选，如 E:\\muse\\kokoro-venv；环境变量 LOWVRAM_KOKORO_VENV 可覆盖）
+            "model_dir": "",  # Kokoro 模型目录（可选，如 E:\\muse\\kokoro-model；环境变量 LOWVRAM_KOKORO_MODEL_DIR 可覆盖）
             "voice": "zf_xiaoxiao",
             "speed": 1.0,
             "lang": "z",

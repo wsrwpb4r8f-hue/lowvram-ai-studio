@@ -1450,7 +1450,8 @@ def create_app(config: Config | None = None, ctx: AppContext | None = None) -> F
     @app.get("/api/v2/setup/check")
     async def v2_setup_check():
         audio = context.audio_registry.tts_status()
-        return await asyncio.to_thread(setup_wizard.check, context.config, audio_status=audio)
+        music = context.audio_registry.music_status()
+        return await asyncio.to_thread(setup_wizard.check, context.config, audio_status=audio, music_status=music)
 
     @app.post("/api/v2/setup/apply")
     async def v2_setup_apply(payload: dict):

@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from app import storyboard
+from app import audio_pipeline as ap
+from app import setup_wizard, storyboard
 from app.audio_pipeline import AudioBusy, AudioPipeline, AudioRegistry
 from app.gpu_mutex import GpuMutex
 from app.media_tools import measure_loudness, probe_media
@@ -116,6 +117,142 @@ def test_tts_status_honest_when_nothing_installed(cfg):
     assert qwen["license"] == "Apache-2.0" and "2.8GB" in qwen["vram"]
     music = reg.music_status()
     assert music["available"] == []
+
+
+def _fake_kokoro_venv(root: Path, *, style: str = "win", with_kokoro: bool = True) -> Path:
+    venv = root / "kokoro-venv"
+    if style == "win":
+        py = venv / "Scripts" / "python.exe"
+        sp = venv / "Lib" / "site-packages"
+    else:
+        py = venv / "bin" / "python"
+        sp = venv / "lib" / "python3.11" / "site-packages"
+    py.parent.mkdir(parents=True, exist_ok=True)
+    py.write_text("", encoding="utf-8")
+    sp.mkdir(parents=True, exist_ok=True)
+    if with_kokoro:
+        pkg = sp / "kokoro"
+        pkg.mkdir(parents=True, exist_ok=True)
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+    return venv
+
+
+def _clear_kokoro_env(monkeypatch):
+    for key in (*ap.KOKORO_ENV_PYTHON, *ap.KOKORO_ENV_VENV, *ap.KOKORO_ENV_MODEL_DIR):
+        monkeypatch.delenv(key, raising=False)
+
+
+def test_kokoro_preset_external_venv_detected_and_wizard_not_warn(tmp_path, cfg, monkeypatch):
+    _clear_kokoro_env(monkeypatch)
+    monkeypatch.setattr(ap, "_current_python_has_kokoro", lambda: False)
+    muse = tmp_path / "muse"
+    venv = _fake_kokoro_venv(muse, style="win", with_kokoro=True)
+    model = muse / "kokoro-model"
+    model.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(ap, "KOKORO_V1_1_ZH_VENV", str(venv))
+    monkeypatch.setattr(ap, "KOKORO_V1_1_ZH_MODEL_DIR", str(model))
+
+    reg = AudioRegistry(cfg)
+    st = reg.tts_status()
+    k = next(i for i in st["items"] if i["id"] == "kokoro_onnx")
+    assert k["available"] is True
+    assert k["source"] == "external_venv" and k["origin"] == "preset_venv"
+    assert k["venv_path"] == str(venv)
+    assert k["python"] == str(venv / "Scripts" / "python.exe")
+    assert k["kokoro_model_dir"] == str(model) and k["model_dir_detected"] is True
+    assert st["available"] == ["kokoro_onnx"]
+
+    res = setup_wizard.check(cfg, storage_fn=lambda p: {"kind": "nvme", "detail": ""}, audio_status=st, music_status=reg.music_status())
+    step = next(s for s in res["steps"] if s["id"] == "audio")
+    assert step["status"] == "ok"
+    assert "配音后端 Kokoro 已检测到" in step["detail"]
+    assert "独立环境：" + str(venv) in step["detail"]
+    assert "模型目录：" + str(model) in step["detail"]
+    assert "配乐后端未检测到" in step["detail"]
+
+
+def test_kokoro_explicit_config_and_env_override(tmp_path, cfg, monkeypatch):
+    _clear_kokoro_env(monkeypatch)
+    monkeypatch.setattr(ap, "_current_python_has_kokoro", lambda: False)
+    preset_venv = _fake_kokoro_venv(tmp_path / "preset", style="win", with_kokoro=True)
+    config_venv = _fake_kokoro_venv(tmp_path / "cfg", style="posix", with_kokoro=True)
+    env_venv = _fake_kokoro_venv(tmp_path / "env", style="win", with_kokoro=True)
+    monkeypatch.setattr(ap, "KOKORO_V1_1_ZH_VENV", str(preset_venv))
+    monkeypatch.setattr(ap, "KOKORO_V1_1_ZH_MODEL_DIR", str(tmp_path / "no-model-dir"))
+
+    # 显式配置（venv 目录）优先于预设
+    cfg.set("audio.kokoro.venv", str(config_venv))
+    k = next(i for i in AudioRegistry(cfg).tts_status()["items"] if i["id"] == "kokoro_onnx")
+    assert k["available"] is True
+    assert k["source"] == "external_venv" and k["origin"] == "explicit_config"
+    assert k["venv_path"] == str(config_venv) and k["python"] == str(config_venv / "bin" / "python")
+
+    # 显式配置（audio.kokoro.python 直接给 python 路径）同样优先于预设
+    cfg.set("audio.kokoro.venv", "")
+    cfg.set("audio.kokoro.python", str(config_venv / "bin" / "python"))
+    k_py = next(i for i in AudioRegistry(cfg).tts_status()["items"] if i["id"] == "kokoro_onnx")
+    assert k_py["origin"] == "explicit_config" and k_py["venv_path"] == str(config_venv)
+
+    # 环境变量覆盖显式配置
+    monkeypatch.setenv("LOWVRAM_KOKORO_VENV", str(env_venv))
+    k_env = next(i for i in AudioRegistry(cfg).tts_status()["items"] if i["id"] == "kokoro_onnx")
+    assert k_env["source"] == "external_venv" and k_env["origin"] == "env_override"
+    assert k_env["venv_path"] == str(env_venv) and k_env["python"] == str(env_venv / "Scripts" / "python.exe")
+
+    # 显式配置的模型目录也能被检出
+    cfg.set("audio.kokoro.model_dir", str(tmp_path / "custom-model"))
+    (tmp_path / "custom-model").mkdir()
+    k_md = next(i for i in AudioRegistry(cfg).tts_status()["items"] if i["id"] == "kokoro_onnx")
+    assert k_md["kokoro_model_dir"] == str(tmp_path / "custom-model") and k_md["model_dir_detected"] is True
+
+
+def test_kokoro_honest_when_no_external_venv_and_main_has_none(tmp_path, cfg, monkeypatch):
+    _clear_kokoro_env(monkeypatch)
+    monkeypatch.setattr(ap, "_current_python_has_kokoro", lambda: False)
+    monkeypatch.setattr(ap, "KOKORO_V1_1_ZH_VENV", str(tmp_path / "missing-venv"))
+    monkeypatch.setattr(ap, "KOKORO_V1_1_ZH_MODEL_DIR", str(tmp_path / "missing-model"))
+    # 预设路径里有目录但没有 kokoro 包 → 仍必须诚实报未检测到
+    broken = _fake_kokoro_venv(tmp_path / "broken", style="win", with_kokoro=False)
+    monkeypatch.setattr(ap, "KOKORO_V1_1_ZH_VENV", str(broken))
+
+    reg = AudioRegistry(cfg)
+    st = reg.tts_status()
+    k = next(i for i in st["items"] if i["id"] == "kokoro_onnx")
+    assert k["available"] is False and k["source"] == ""
+    assert "未检测到" in k["reason"]
+    assert st["available"] == []
+
+    res = setup_wizard.check(cfg, storage_fn=lambda p: {"kind": "nvme", "detail": ""}, audio_status=st, music_status=reg.music_status())
+    step = next(s for s in res["steps"] if s["id"] == "audio")
+    assert step["status"] == "warn"
+    assert "配音后端未检测到" in step["detail"] and "配乐后端未检测到" in step["detail"]
+
+
+async def test_kokoro_main_venv_fallback_and_synthesize_uses_detected_python(tmp_path, cfg, monkeypatch):
+    _clear_kokoro_env(monkeypatch)
+    monkeypatch.setattr(ap, "KOKORO_V1_1_ZH_VENV", str(tmp_path / "missing-venv"))
+    monkeypatch.setattr(ap, "KOKORO_V1_1_ZH_MODEL_DIR", str(tmp_path / "missing-model"))
+    # 1) 主 venv 兜底（兼容既有行为）
+    monkeypatch.setattr(ap, "_current_python_has_kokoro", lambda: True)
+    k = next(i for i in AudioRegistry(cfg).tts_status()["items"] if i["id"] == "kokoro_onnx")
+    assert k["available"] is True and k["source"] == "main_venv"
+
+    # 2) 命中独立环境时，合成子进程必须使用探测到的 python，而不是空配置
+    monkeypatch.setattr(ap, "_current_python_has_kokoro", lambda: False)
+    venv = _fake_kokoro_venv(tmp_path / "use", style="win", with_kokoro=True)
+    cfg.set("audio.kokoro.venv", str(venv))
+    captured: dict = {}
+
+    def runner(cmd, timeout=0):
+        captured["cmd"] = list(cmd)
+        req = json.loads(Path(cmd[-1]).read_text(encoding="utf-8"))
+        make_wav(Path(req["out"]), 0.6)
+        return {"returncode": 0, "stdout": json.dumps({"ok": True, "out": req["out"]}), "stderr": ""}
+
+    reg = AudioRegistry(cfg, run_fn=runner)
+    res = await reg.synthesize("你好", cfg.data_dir / "k.wav")
+    assert res["ok"] is True and res["backend"] == "kokoro_onnx"
+    assert captured["cmd"][0] == str(venv / "Scripts" / "python.exe")
 
 
 async def test_synthesize_without_backend_degrades(cfg):

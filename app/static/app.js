@@ -1120,6 +1120,8 @@
     { group: "audio", sub: "qwen", key: "model", label: "Qwen3-TTS 模型（HF id 或本地目录）" },
     { group: "audio", sub: "qwen", key: "speaker", label: "Qwen3-TTS 预置音色（Vivian/Serena/Uncle_Fu…）" },
     { group: "audio", sub: "kokoro", key: "python", label: "Kokoro 的 python.exe（CPU，零显存）" },
+    { group: "audio", sub: "kokoro", key: "venv", label: "Kokoro 独立环境目录（留空自动探测，如 E:\\muse\\kokoro-venv）" },
+    { group: "audio", sub: "kokoro", key: "model_dir", label: "Kokoro 模型目录（如 E:\\muse\\kokoro-model）" },
     { group: "audio", sub: "kokoro", key: "voice", label: "Kokoro 音色（zf_xiaoxiao 等）" },
     { group: "audio", key: "custom_tts_cmd", label: "外部命令 TTS（占位符 {text_file} {out} {voice} {lang}）" },
     { group: "audio", sub: "ace_step", key: "python", label: "ACE-Step 1.5 的 python.exe" },

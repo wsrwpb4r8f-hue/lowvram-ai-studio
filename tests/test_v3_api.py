@@ -282,6 +282,34 @@ def test_mask_endpoints(api, cfg):
 
 
 # ---------------------------------------------------------------- 向导 / 模式 / 统计
+def test_setup_check_audio_detects_external_kokoro_venv(api, cfg, tmp_path, monkeypatch):
+    client, ctx = api
+    for key in ("LOWVRAM_KOKORO_PYTHON", "KOKORO_PYTHON", "LOWVRAM_KOKORO_VENV", "KOKORO_VENV", "LOWVRAM_KOKORO_MODEL_DIR", "KOKORO_MODEL_DIR"):
+        monkeypatch.delenv(key, raising=False)
+    venv = tmp_path / "kokoro-venv"
+    (venv / "Scripts").mkdir(parents=True)
+    (venv / "Scripts" / "python.exe").write_text("", encoding="utf-8")
+    pkg = venv / "Lib" / "site-packages" / "kokoro"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    model = tmp_path / "kokoro-model"
+    model.mkdir()
+    cfg.set("audio.kokoro.venv", str(venv))
+    cfg.set("audio.kokoro.model_dir", str(model))
+
+    chk = client.get("/api/v2/setup/check").json()
+    step = next(s for s in chk["steps"] if s["id"] == "audio")
+    assert step["status"] == "ok"
+    assert "配音后端 Kokoro 已检测到" in step["detail"]
+    assert "独立环境：" + str(venv) in step["detail"]
+    assert "配乐后端未检测到" in step["detail"]
+
+    backends = client.get("/api/v2/audio/backends").json()
+    k = next(i for i in backends["tts"]["items"] if i["id"] == "kokoro_onnx")
+    assert k["available"] is True and k["source"] == "external_venv"
+    assert k["venv_path"] == str(venv) and k["kokoro_model_dir"] == str(model)
+
+
 def test_setup_check_and_apply(api, cfg):
     client, ctx = api
     chk = client.get("/api/v2/setup/check").json()

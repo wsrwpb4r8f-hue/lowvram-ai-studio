@@ -22,16 +22,25 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 import uuid
 from pathlib import Path
 from typing import Any, Callable
 
 from . import storyboard
-from .v43_presets import QWEN3_TTS_17B_LOAD_PARAMS, QWEN3_TTS_17B_MODEL, QWEN3_TTS_CHINESE_VOICES, instruct_supported_by
+from .v43_presets import (
+    KOKORO_V1_1_ZH_MODEL_DIR,
+    KOKORO_V1_1_ZH_VENV,
+    QWEN3_TTS_17B_LOAD_PARAMS,
+    QWEN3_TTS_17B_MODEL,
+    QWEN3_TTS_CHINESE_VOICES,
+    instruct_supported_by,
+)
 from .media_tools import (
     command_to_text,
     find_ffmpeg,
@@ -134,6 +143,203 @@ def _script_path(name: str) -> Path:
     return Path(__file__).resolve().parent.parent / "scripts" / name
 
 
+# ---------- Kokoro 独立环境探测（快速、只读，绝不 import torch/kokoro） ----------
+KOKORO_ENV_PYTHON = ("LOWVRAM_KOKORO_PYTHON", "KOKORO_PYTHON")
+KOKORO_ENV_VENV = ("LOWVRAM_KOKORO_VENV", "KOKORO_VENV")
+KOKORO_ENV_MODEL_DIR = ("LOWVRAM_KOKORO_MODEL_DIR", "KOKORO_MODEL_DIR")
+KOKORO_PROBE_TIMEOUT_S = 5.0
+
+
+def _env_first(keys: tuple[str, ...]) -> str:
+    for key in keys:
+        val = os.environ.get(key)
+        if val and str(val).strip():
+            return str(val).strip()
+    return ""
+
+
+def _cfg_text(config, dotted: str, default: str = "") -> str:
+    if config is None:
+        return default
+    try:
+        val = config.get(dotted, default)
+    except Exception:
+        return default
+    return default if val is None else str(val).strip()
+
+
+def _resolve_python_exe(value: str | os.PathLike) -> tuple[Path | None, Path | None]:
+    """把「venv 目录」或「python 可执行文件路径」解析成 (python 路径, venv 目录)。"""
+    raw = str(value or "").strip().strip('"')
+    if not raw:
+        return None, None
+    p = Path(raw)
+    if p.is_file():
+        venv_dir = p.parent.parent if p.parent.name.lower() in ("scripts", "bin") else p.parent
+        return p, venv_dir
+    if not p.is_dir():
+        return None, None
+    for rel in ("Scripts/python.exe", "Scripts/python", "bin/python", "bin/python3", "python.exe", "python"):
+        cand = p / rel
+        if cand.is_file():
+            return cand, p
+    return None, p
+
+
+def _site_packages_dirs(venv_dir: Path | None) -> list[Path]:
+    if not venv_dir:
+        return []
+    out: list[Path] = []
+    direct = venv_dir / "Lib" / "site-packages"
+    if direct.is_dir():
+        out.append(direct)
+    for pattern in ("lib/python*/site-packages", "lib64/python*/site-packages", "lib/site-packages", "site-packages"):
+        for sp in venv_dir.glob(pattern):
+            if sp.is_dir() and sp not in out:
+                out.append(sp)
+    return out
+
+
+def _has_kokoro_in_site_packages(venv_dir: Path | None) -> bool:
+    """只看 site-packages 里有没有 kokoro 包目录/模块文件，不执行任何代码。"""
+    for sp in _site_packages_dirs(venv_dir):
+        if (sp / "kokoro").exists() or (sp / "kokoro.py").is_file():
+            return True
+    return False
+
+
+def _probe_python_has_kokoro(python_exe: Path, timeout: float = KOKORO_PROBE_TIMEOUT_S) -> bool:
+    """轻量 find_spec 探测（不 import kokoro/torch），带短超时；失败一律当未检测到。"""
+    try:
+        res = subprocess.run(
+            [str(python_exe), "-c", "import importlib.util; print(bool(importlib.util.find_spec('kokoro')))"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        return res.returncode == 0 and (res.stdout or "").strip().lower().endswith("true")
+    except Exception:
+        return False
+
+
+def _current_python_has_kokoro() -> bool:
+    try:
+        import importlib.util
+
+        return importlib.util.find_spec("kokoro") is not None
+    except Exception:
+        return False
+
+
+def _detect_kokoro_model_dir(config=None, venv_dir: Path | str | None = None) -> str:
+    candidates: list[str] = []
+    env_md = _env_first(KOKORO_ENV_MODEL_DIR)
+    if env_md:
+        candidates.append(env_md)
+    cfg_md = _cfg_text(config, "audio.kokoro.model_dir") or _cfg_text(config, "audio.kokoro_model_dir")
+    if cfg_md:
+        candidates.append(cfg_md)
+    preset_md = str(KOKORO_V1_1_ZH_MODEL_DIR or "").strip()
+    if preset_md:
+        candidates.append(preset_md)
+    if venv_dir:
+        try:
+            candidates.append(str(Path(venv_dir).parent / "kokoro-model"))
+        except Exception:
+            pass
+    for cand in candidates:
+        try:
+            if cand and Path(cand).is_dir():
+                return str(Path(cand))
+        except OSError:
+            continue
+    return ""
+
+
+def detect_kokoro_environment(config=None) -> dict:
+    """探测 Kokoro 配音后端可用的 Python 环境（只读、不加载模型）。
+
+    优先级：环境变量覆盖 → 显式配置（audio.kokoro.python / audio.kokoro.venv）
+    → app/v43_presets.py 记录的已知独立 venv → 工作台主 Python/venv。
+    返回 source（external_venv / main_venv）、python、venv_path、kokoro_model_dir。
+    """
+    candidates: list[tuple[str, str, str]] = []  # (source, origin, raw path)
+    env_py = _env_first(KOKORO_ENV_PYTHON)
+    env_venv = _env_first(KOKORO_ENV_VENV)
+    if env_py:
+        candidates.append(("external_venv", "env_override", env_py))
+    if env_venv:
+        candidates.append(("external_venv", "env_override", env_venv))
+    cfg_py = _cfg_text(config, "audio.kokoro.python") or _cfg_text(config, "audio.kokoro_python")
+    cfg_venv = _cfg_text(config, "audio.kokoro.venv") or _cfg_text(config, "audio.kokoro_venv")
+    if cfg_py:
+        candidates.append(("external_venv", "explicit_config", cfg_py))
+    if cfg_venv:
+        candidates.append(("external_venv", "explicit_config", cfg_venv))
+    preset_venv = str(KOKORO_V1_1_ZH_VENV or "").strip()
+    if preset_venv:
+        candidates.append(("external_venv", "preset_venv", preset_venv))
+
+    tried: list[dict] = []
+    for source, origin, raw in candidates:
+        py_path, venv_dir = _resolve_python_exe(raw)
+        if not py_path:
+            tried.append({"source": source, "origin": origin, "path": raw, "reason": "找不到 python"})
+            continue
+        ok = _has_kokoro_in_site_packages(venv_dir)
+        if not ok:
+            ok = _probe_python_has_kokoro(py_path)
+        if ok:
+            model_dir = _detect_kokoro_model_dir(config, venv_dir)
+            return {
+                "available": True,
+                "source": source,
+                "origin": origin,
+                "python": str(py_path),
+                "venv_path": str(venv_dir) if venv_dir else "",
+                "kokoro_model_dir": model_dir,
+                "model_dir_detected": bool(model_dir),
+                "reason": "",
+            }
+        tried.append({"source": source, "origin": origin, "path": raw, "reason": "该环境里没有 kokoro 包"})
+
+    # 工作台主 venv / 当前 Python：只做轻量 find_spec（不 import kokoro/torch）
+    main_py = str(sys.executable or "").strip()
+    if main_py and _current_python_has_kokoro():
+        main_path = Path(main_py)
+        if sys.prefix and sys.prefix != sys.base_prefix:
+            venv_dir = Path(sys.prefix)
+        elif main_path.parent.name.lower() in ("scripts", "bin"):
+            venv_dir = main_path.parent.parent
+        else:
+            venv_dir = main_path.parent
+        model_dir = _detect_kokoro_model_dir(config, venv_dir)
+        return {
+            "available": True,
+            "source": "main_venv",
+            "origin": "main_venv",
+            "python": main_py,
+            "venv_path": str(venv_dir),
+            "kokoro_model_dir": model_dir,
+            "model_dir_detected": bool(model_dir),
+            "reason": "",
+        }
+    tried.append({"source": "main_venv", "origin": "main_venv", "path": main_py, "reason": "工作台主 Python 没有 kokoro 包"})
+
+    model_dir = _detect_kokoro_model_dir(config, "")
+    return {
+        "available": False,
+        "source": "",
+        "origin": "",
+        "python": "",
+        "venv_path": "",
+        "kokoro_model_dir": model_dir,
+        "model_dir_detected": bool(model_dir),
+        "reason": "未检测到可用的 Kokoro 环境（已查显式配置、预设独立 venv 与工作台主 venv，均未找到 kokoro 包）",
+        "tried": tried,
+    }
+
+
 class AudioRegistry:
     """TTS / BGM 后端的可用性探测与真实调用（全部通过独立子进程）。"""
 
@@ -144,6 +350,9 @@ class AudioRegistry:
         self.ffprobe = find_ffprobe(config)
 
     # ---------- 通用 ----------
+    def _kokoro_env(self) -> dict:
+        return detect_kokoro_environment(self.config)
+
     def _cfg(self, dotted: str, default: Any = "") -> Any:
         if self.config is None:
             return default
@@ -205,22 +414,31 @@ class AudioRegistry:
                 ok = ok_py and bool(model)
                 why = why_py if not ok_py else ("" if model else "未设置 audio.qwen.model")
             elif bid == "kokoro_onnx":
-                ok_py, why_py = self._python_ok("audio.kokoro.python")
-                ok = ok_py
-                why = why_py
+                det = self._kokoro_env()
+                ok = bool(det.get("available"))
+                why = "" if ok else str(det.get("reason") or "")
+                extra = {
+                    "source": det.get("source", ""),
+                    "origin": det.get("origin", ""),
+                    "python": det.get("python", ""),
+                    "venv_path": det.get("venv_path", ""),
+                    "kokoro_model_dir": det.get("kokoro_model_dir", ""),
+                    "model_dir_detected": bool(det.get("model_dir_detected")),
+                }
             elif bid == "custom_command":
                 cmd = str(self._cfg("audio.custom_tts_cmd", "") or "").strip()
                 ok = bool(cmd)
                 why = "" if ok else "未设置 audio.custom_tts_cmd"
-            items.append(
-                {
-                    "id": bid,
-                    **spec,
-                    "available": bool(ok),
-                    "reason": why,
-                    "unverified": True,
-                }
-            )
+            item = {
+                "id": bid,
+                **spec,
+                "available": bool(ok),
+                "reason": why,
+                "unverified": True,
+            }
+            if bid == "kokoro_onnx":
+                item.update(extra)
+            items.append(item)
         return {
             "items": items,
             "available": [i["id"] for i in items if i["available"]],
@@ -387,7 +605,8 @@ class AudioRegistry:
                 req_path.write_text(json.dumps(req, ensure_ascii=False), encoding="utf-8")
                 cmd = [python, str(_script_path("tts_qwen3.py")), str(req_path)]
             elif bid == "kokoro_onnx":
-                python = str(self._cfg("audio.kokoro.python", "") or "")
+                det = self._kokoro_env()
+                python = str(det.get("python") or self._cfg("audio.kokoro.python", "") or "")
                 req = {
                     "text": text,
                     "out": str(out),

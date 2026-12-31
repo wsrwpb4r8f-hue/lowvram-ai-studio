@@ -726,6 +726,10 @@ QWEN3_TTS_17B_CUSTOMVOICE: dict[str, Any] = {
     "size_note": "1.7B-CustomVoice 权重约 3.83GB + tokenizer 约 0.68GB ≈ 4.52GB。",
 }
 
+# Kokoro v1.1-zh 已装好的外部独立环境（向导/体检自动识别用；可用 config 或环境变量覆盖）
+KOKORO_V1_1_ZH_VENV = "E:\\muse\\kokoro-venv"
+KOKORO_V1_1_ZH_MODEL_DIR = "E:\\muse\\kokoro-model"
+
 KOKORO_V1_1_ZH: dict[str, Any] = {
     "id": "kokoro_v1_1_zh",
     "name": "Kokoro-82M v1.1-zh（CPU 批量草稿，Apache-2.0）",
@@ -739,12 +743,12 @@ KOKORO_V1_1_ZH: dict[str, Any] = {
     "installed": True,
     "tested": True,
     "install": {
-        "venv": "E:\\muse\\kokoro-venv",
+        "venv": KOKORO_V1_1_ZH_VENV,
         "python": "3.11",
         "packages": {"kokoro": "0.9.4", "misaki[zh]": "已装", "jieba": "0.42.1"},
         "jieba_size_bytes": 19214172,
         "jieba_sha256": "与 PyPI 官方一致",
-        "model_dir": "E:\\muse\\kokoro-model",
+        "model_dir": KOKORO_V1_1_ZH_MODEL_DIR,
         "model_size_mb": 312.1,
     },
     "real_device": {

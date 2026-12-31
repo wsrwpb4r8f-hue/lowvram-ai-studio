@@ -51,6 +51,7 @@ def check(
     probes: dict[str, Callable] | None = None,
     storage_fn: Callable | None = None,
     audio_status: dict | None = None,
+    music_status: dict | None = None,
 ) -> dict:
     """跑一遍体检，返回逐步结果（不写任何文件）。"""
     probes = probes or {}
@@ -163,16 +164,56 @@ def check(
         "" if not cfg["lab"] else "这些开关只记录配置，不会自动安装，风险自担",
     )
 
-    # 8 配音 / 配乐
-    if audio_status:
-        avail = audio_status.get("available") or []
-        add(
-            "audio",
-            "配音 / 配乐后端",
-            "ok" if avail else "warn",
-            "可用：" + "、".join(avail) if avail else "一个都没装（会诚实降级：纯视频 / 本地 BGM / .srt 字幕）",
-            "" if avail else "想本地配音：pip install -U qwen-tts（0.6B 约 2.8GB 显存）或 pip install kokoro（CPU 零显存）",
-        )
+    # 8 配音 / 配乐（配音与配乐分开如实报，绝不把「只有 Kokoro」冒充成配乐也装好）
+    if audio_status or music_status:
+        tts_avail = list((audio_status or {}).get("available") or [])
+        music_avail = list((music_status or {}).get("available") or [])
+        tts_items = {i.get("id"): i for i in ((audio_status or {}).get("items") or []) if isinstance(i, dict)}
+        tts_labels = {"qwen3_tts": "Qwen3-TTS", "kokoro_onnx": "Kokoro", "custom_command": "外部命令 TTS"}
+        music_labels = {"ace_step_1_5": "ACE-Step 1.5", "local_library": "本地音频库"}
+        tts_parts: list[str] = []
+        tts_notes: list[str] = []
+        for bid in tts_avail:
+            label = tts_labels.get(bid, bid)
+            item = tts_items.get(bid) or {}
+            notes: list[str] = []
+            source = str(item.get("source") or "")
+            if source == "external_venv":
+                loc = str(item.get("venv_path") or item.get("python") or "")
+                notes.append("独立环境：" + loc if loc else "独立环境")
+                if item.get("kokoro_model_dir"):
+                    notes.append("模型目录：" + str(item["kokoro_model_dir"]))
+                elif bid == "kokoro_onnx":
+                    notes.append("模型目录未检测到")
+            elif source == "main_venv":
+                notes.append("工作台主 venv")
+            tts_parts.append(label)
+            if notes:
+                tts_notes.append((label + "：" if len(tts_avail) > 1 else "") + "；".join(notes))
+        music_parts = [music_labels.get(bid, bid) for bid in music_avail]
+        if tts_parts or music_parts:
+            segs: list[str] = []
+            if tts_parts:
+                seg = "配音后端 " + "、".join(tts_parts) + " 已检测到"
+                if tts_notes:
+                    seg += "（" + "；".join(tts_notes) + "）"
+                segs.append(seg)
+            else:
+                segs.append("配音后端未检测到")
+            if music_parts:
+                segs.append("配乐后端 " + "、".join(music_parts) + " 已检测到")
+            elif music_status is not None:
+                segs.append("配乐后端未检测到")
+            hint = "" if music_parts else "配乐不影响已检测到的配音后端；需要时可装 ACE-Step 1.5 或设置本地 BGM 目录" if tts_parts else ""
+            add("audio", "配音 / 配乐后端", "ok", "；".join(segs), hint)
+        else:
+            add(
+                "audio",
+                "配音 / 配乐后端",
+                "warn",
+                "配音后端未检测到；配乐后端未检测到（会诚实降级：纯视频 / 本地 BGM / .srt 字幕）",
+                "想本地配音：pip install -U qwen-tts（0.6B 约 2.8GB 显存）或 pip install kokoro（CPU 零显存）；配乐：ACE-Step 1.5 或设置本地 BGM 目录",
+            )
 
     counts = {"ok": 0, "warn": 0, "fail": 0}
     for s in steps:
