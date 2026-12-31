@@ -1,12 +1,25 @@
-# 低显存 AI 工作台（lowvram-ai-studio）— 交付报告（v4.3.0）
+# 低显存 AI 工作台（lowvram-ai-studio）— 交付报告（v4.3.1）
 
-> 版本：**v4.3.0 正式发布（2026-12-31，tag `v4.3.0`）** ← 基线 v4.2.0
-> 本版：去 SDXL 默认引用、32 张全链路提示词卡片、Qwen-Image-Edit-2511 / SeedVR2 3B / RIFE v4.26 / Qwen3-TTS 1.7B-CustomVoice 严格串行；已回填 2026-12-30 晚（#105）与 2026-12-31（#209 / #226 / #229 / #241）RTX 5070 8GB 真机实测（`verified_real_device`）：FastH3-Omni 步数、LoRA 权重、Qwen-Image-Edit-2511、Kokoro v1.1-zh、flux3 步数、SeedVR2 3B 放大、RIFE v4.26 补帧均已定版；仅 Qwen3-TTS 真机推理未回传，诚实保留 `pending_real_device_test`（#238 口径：Kokoro 已是正式中文配音路线，不阻塞 v4.3.0）。
-> 发行包：无（本次不打包、不改旧 v4.2.0 等 zip）
+> 版本：**v4.3.1 正式发布（2026-12-31，tag `v4.3.1`）** ← 基线 v4.3.0
+> 本版：修复首次向导 / 体检把外部 Kokoro 独立环境（`E:\muse\kokoro-venv`）误报为「配音后端未检测到」的问题——自动探测外部 Kokoro venv 与模型目录，如实分开报告配音 / 配乐状态，`synthesize()` 复用探测到的 python；真机体检 `ok=9, warn=0, fail=0`。v4.3.0 全部能力保留（去 SDXL 默认引用、32 张提示词卡片、Qwen-Image-Edit-2511 / SeedVR2 3B / RIFE v4.26 / Qwen3-TTS 严格串行、真机实测回填）；仍保留 `QWEN3_TTS_17B_CUSTOMVOICE: pending_real_device_test`。
+> 发行包：无（本次不打包、不改旧 v4.3.0 等 zip）
 
 ---
 
-## v4.3.0 摘要（本次）
+## v4.3.1 摘要（本次）
+
+1. **外部 Kokoro 独立 venv 自动探测**：`app/audio_pipeline.py` 新增只读 `detect_kokoro_environment(config)`（绝不 import torch / kokoro）：优先级 **环境变量**（`LOWVRAM_KOKORO_PYTHON`/`KOKORO_PYTHON`、`LOWVRAM_KOKORO_VENV`/`KOKORO_VENV`）→ **显式配置** `audio.kokoro.python` / `audio.kokoro.venv` → `app/v43_presets.py` 记录的 `E:\muse\kokoro-venv` → 工作台主 venv；先看 site-packages 里是否有 kokoro 包（不执行代码），再用 `importlib.util.find_spec` 轻量探测（5s 超时）；返回 `source`（`external_venv` / `main_venv`）、`python`、`venv_path`、`kokoro_model_dir`、`origin`。
+2. **模型目录自动探测**：`_detect_kokoro_model_dir`：环境变量 `LOWVRAM_KOKORO_MODEL_DIR`/`KOKORO_MODEL_DIR` → 配置 `audio.kokoro.model_dir` → 预设 `E:\muse\kokoro-model` → venv 同级 `kokoro-model`。
+3. **向导 / 体检如实区分配音与配乐**：`app/setup_wizard.py` 配音与配乐分开报告（如「配音后端 Kokoro 已检测到（独立环境：…；模型目录：…）；配乐后端未检测到」），不再因为只有 Kokoro 就误报「一个都没装」；`app/server.py` `/api/v2/setup/check` 同步传入 `music_status`。
+4. **`synthesize()` 复用探测到的 python**：Kokoro 合成直接用探测结果里的 python（回退 `audio.kokoro.python`）。
+5. **配置与前端**：`config.DEFAULT_CONFIG.audio.kokoro` 新增 `venv`、`model_dir` 字段；前端语音设置新增对应两行；`app/v43_presets.py` 导出 `KOKORO_V1_1_ZH_VENV` / `KOKORO_V1_1_ZH_MODEL_DIR` 常量。
+6. **真机验证**：2026-12-31 在 RTX 5070 Laptop 8GB 真机环境跑体检 → `ok=9, warn=0, fail=0`，正确识别独立环境 `E:\muse\kokoro-venv`。
+7. **保留未变**：`QWEN3_TTS_17B_CUSTOMVOICE: pending_real_device_test` 诚实标注保留。
+8. **测试**：`python -m pytest -q` 本地 **434 passed**；`node --check app/static/app.js` 通过；`scripts/package_release.py --verify-only` ok（version 4.3.1）；未改 `.github/workflows/*.yml`。
+
+---
+
+## v4.3.0 摘要（存档）
 
 1. **清除 SDXL 默认引用**：`app/templates.py` 的二次元 / 国风模板改用 FLUX.2/3 Klein（`flux2_klein_4b`）、所有默认模板 `fallback_model_keys` 清空；`app/model_center.py` 默认下载推荐清单移除 `sdxl_base` / `animagine_xl_4`；前端生图引擎下拉移除 SDXL。`MODEL_FACTS["sdxl_base"]` / `animagine_xl_4` / `sdxl_checkpoint` 保留 `legacy_compat` 兼容读取，不报错但不再默认推荐。
 2. **32 张全链路提示词卡片**：新增只读模块 `app/prompt_cards.py`（生图 8 / 运镜 10 / 漫剧 7 / 声音 5 / 秘籍 2，原文照搬 `mini-apps/ai-prompt-deck/index.html`），每张带 `fill_target`；新增只读路由 `GET /api/v2/prompt-cards`（支持 `cat` / `q`）与 `GET /api/v2/prompt-cards/{card_id}`，沿用现有 LAN 鉴权；前端「⚡ 一键模板」页新增卡片区，可一键填入生图 / 生视频 / 成片剧本 / 配音语气 / BGM 提示词框。

@@ -1,10 +1,20 @@
-# 低显存 AI 工作台（LowVRAM AI Studio）v4.3.0
+# 低显存 AI 工作台（LowVRAM AI Studio）v4.3.1
 
 > 面向 8GB 显存笔记本（RTX 5070 Laptop 8GB / Blackwell sm_120）的「本地 AI 生图生视频统一工作台」。
 > 全程中文、说人话：**选风格 → 写提示词 → 选画幅 → 出图/出视频/成片 → 配音配乐 → 后处理**，不用碰任何节点。
 > 桌面只多一个快捷方式「低显存AI工作台」，ComfyUI 和 WanGP 在后台各自独立运行，**不占 C 盘、不删旧文件**。
+> v4.3.1（2026-12-31 正式发布）：修复首次向导 / 体检把已装好的外部 Kokoro 独立环境（`E:\muse\kokoro-venv`）误报为「配音后端未检测到」的问题——自动探测外部 Kokoro venv 与模型目录，如实分开报告配音 / 配乐后端状态，`synthesize()` 复用探测到的 python；真机体检 `ok=9, warn=0, fail=0`；其余同 v4.3.0。
 > v4.3.0（2026-12-31 正式发布）：彻底移除 SDXL 默认引用、内置 32 张全链路提示词卡片、接入 Qwen-Image-Edit-2511 改图 / SeedVR2 3B 原生放大 / RIFE v4.26 补帧 / Qwen3-TTS 1.7B-CustomVoice 严格串行；2026-12-30 晚（#105）与 2026-12-31（#209 / #226 / #229 / #241）RTX 5070 8GB 真机实测已回填（`verified_real_device`）：FastH3-Omni 步数、LoRA 权重、Qwen-Image-Edit-2511、Kokoro v1.1-zh、flux3 步数、SeedVR2 3B 放大、RIFE v4.26 补帧均已定版；仅 Qwen3-TTS 真机推理未回传，诚实保留 `pending_real_device_test`（#238 口径：Kokoro 已是正式中文配音路线，不阻塞 v4.3.0）。
 > v4.2.0 新增 **⚡ 一键模板**：**首帧抄运镜**（8 张运镜卡 → `minimax_h3_fasth3_omni` Ref2VA 一键出片）与 **漫剧分镜**（4 张 9:16 竖屏卡片 → 现有 `storyboard.py` 工程一键展开）。
+
+## 🆕 v4.3.1 修复（外部 Kokoro venv 自动识别）
+
+- **自动探测外部 Kokoro 独立环境**：`app/audio_pipeline.py` 新增只读 `detect_kokoro_environment(config)`（不 import torch / kokoro）：优先级 **环境变量**（`LOWVRAM_KOKORO_PYTHON` / `KOKORO_PYTHON`、`LOWVRAM_KOKORO_VENV` / `KOKORO_VENV`）→ **显式配置** `audio.kokoro.python` / `audio.kokoro.venv` → `app/v43_presets.py` 记录的 `E:\muse\kokoro-venv` → 工作台主 venv；先看 site-packages 里有没有 kokoro 包（不执行代码），再用 `importlib.util.find_spec` 轻量探测（5s 超时）；返回 `source`（`external_venv` / `main_venv`）、`python`、`venv_path`、`kokoro_model_dir`。
+- **模型目录自动探测**：环境变量 `LOWVRAM_KOKORO_MODEL_DIR` / `KOKORO_MODEL_DIR` → 配置 `audio.kokoro.model_dir` → 预设 `E:\muse\kokoro-model` → venv 同级 `kokoro-model`。
+- **向导 / 体检如实区分配音与配乐**：`app/setup_wizard.py` 配音与配乐分开报告（如「配音后端 Kokoro 已检测到（独立环境：…；模型目录：…）；配乐后端未检测到」），不再因为只有 Kokoro 就误报「一个都没装」；`/api/v2/setup/check` 同步传入 `music_status`。
+- **`synthesize()` 复用探测到的 python**：Kokoro 合成直接用探测结果里的 python（回退 `audio.kokoro.python`）。
+- **新配置项与前端**：`config.DEFAULT_CONFIG.audio.kokoro` 新增 `venv`、`model_dir`；前端语音设置新增对应两行；`app/v43_presets.py` 导出 `KOKORO_V1_1_ZH_VENV` / `KOKORO_V1_1_ZH_MODEL_DIR`。
+- **仍保留** `QWEN3_TTS_17B_CUSTOMVOICE: pending_real_device_test`（诚实标注，未变）。
 
 ## 🆕 v4.3.0 新能力
 

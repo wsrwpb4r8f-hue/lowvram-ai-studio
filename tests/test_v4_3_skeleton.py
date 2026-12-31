@@ -57,9 +57,9 @@ def make_wav(path: Path, seconds: float = 0.5, sr: int = 24000) -> None:
 # ============================================================
 # 0) 版本
 # ============================================================
-def test_version_is_4_3_0():
-    assert __version__ == "4.3.0" and VERSION == "4.3.0"
-    assert "v4.3.0" in HTML
+def test_version_is_4_3_1():
+    assert __version__ == "4.3.1" and VERSION == "4.3.1"
+    assert "v4.3.1" in HTML
 
 
 # ============================================================
