@@ -433,6 +433,44 @@ def create_app(config: Config | None = None, ctx: AppContext | None = None) -> F
     async def lib_prompts_del(pid: str):
         return {"ok": context.library.delete_prompt(pid)}
 
+    # 内置 32 张全链路提示词卡片（代码内只读数据 + library.json 里的收藏 id；全新空数据目录也非空）
+    @app.get("/api/library/cards")
+    async def lib_cards(cat: str = "", q: str = "", favorite: bool = False):
+        try:
+            items = context.library.list_builtin_cards(cat or None, q or None, favorite_only=favorite)
+        except KeyError as exc:
+            raise HTTPException(400, str(exc))
+        summary = prompt_cards.summary()
+        return {
+            "ok": True,
+            "summary": summary,
+            "categories": summary["categories"],
+            "total": summary["total"],
+            "filtered": len(items),
+            "favorites": len(context.library.card_favorites()),
+            "items": items,
+            "builtin": True,
+            "readonly": True,
+        }
+
+    @app.get("/api/library/cards/{card_id}")
+    async def lib_card_detail(card_id: str):
+        try:
+            card = prompt_cards.get_card(card_id)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc))
+        card["favorite"] = context.library.is_card_favorite(card_id)
+        card["builtin"] = True
+        return {"ok": True, "card": card, "builtin": True}
+
+    @app.post("/api/library/cards/{card_id}/favorite")
+    async def lib_cards_fav(card_id: str):
+        try:
+            card = context.library.toggle_card_favorite(card_id)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc))
+        return {"ok": True, "card": card, "favorite": card["favorite"], "favorites": len(context.library.card_favorites())}
+
     @app.get("/api/library/characters")
     async def lib_chars():
         return {"items": context.library.list_characters()}

@@ -180,6 +180,115 @@ def test_frontend_prompt_cards_ui_wired():
     assert "function fillPromptCard" in JS and "pcFilteredCards" in JS
     assert "data-pc-fill" in JS and "data-pc-copy" in JS
     assert "c.fill_target" in JS and "c.fill_tab" in JS
+    # v4.3.2 修复（用户反馈：创作工具「提示词库与收藏」为空）：32 张卡从「一键模板」搬到「创作工具 → 提示词库与收藏」，打开工具页签立刻加载
+    tools_start = HTML.index('id="tab-tools"')
+    tools_end = HTML.index("</section>", tools_start)
+    tools_html = HTML[tools_start:tools_end]
+    for html_id in ("pcCatTabs", "pcQuery", "pcCount", "pcGrid"):
+        assert f'id="{html_id}"' in tools_html, html_id
+    one_start = HTML.index('id="tab-oneclick"')
+    one_end = HTML.index("</section>", one_start)
+    one_html = HTML[one_start:one_end]
+    assert 'id="pcGrid"' not in one_html
+    assert 'id="btnOpenPromptLib"' in one_html
+    assert 'if (b.dataset.tab === "tools") { loadLibrary(); loadCharacters(); loadPromptCards(); loadWildcardLibs(); }' in JS
+    assert "loadOneclick" in JS and JS.index("async function loadPromptCards") > 0
+    # 前端接收藏接口 / 收藏筛选 / 新接口
+    assert "/api/library/cards" in JS and "togglePcFavorite" in JS
+    assert "data-pc-fav" in JS and "PC_FAV_CAT" in JS
+    assert "btnOpenPromptLib" in JS
+    # 五类标签齐全（声音对白）
+    assert "声音对白" in HTML
+
+
+def test_library_builtin_cards_on_fresh_empty_data_dir(cfg):
+    """创作工具「提示词库与收藏」：没有本地 library.json 的全新数据目录启动也立刻有 32 张内置卡。"""
+    data_dir = Path(cfg.get("paths.data_dir"))
+    assert not (data_dir / "library.json").exists()
+    app = create_app(ctx=AppContext(cfg))
+    with TestClient(app) as c:
+        r = c.get("/api/library/cards")
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["ok"] is True and body["builtin"] is True and body["readonly"] is True
+        assert body["total"] == 32 and body["filtered"] == 32 and len(body["items"]) == 32
+        assert body["favorites"] == 0
+        assert body["summary"]["total"] == 32
+        cats = {x["id"]: x for x in body["categories"]}
+        assert set(cats) == set(pc.CAT_ORDER) == {"image", "camera", "comic", "audio", "guide"}
+        assert all(x["count"] > 0 for x in cats.values())
+        assert sum(x["count"] for x in body["categories"]) == 32
+        assert cats["audio"]["label"] == "声音对白"
+        required = {"id", "cat", "cat_label", "title", "param", "prompt", "note", "fill_target", "fill_target_label", "fill_tab", "favorite", "builtin"}
+        for it in body["items"]:
+            assert required <= set(it), it.get("id")
+            assert it["favorite"] is False and it["builtin"] is True
+            assert it["prompt"].strip() and it["title"].strip() and it["note"].strip()
+            assert f'id="{it["fill_target"]}"' in HTML, it["fill_target"]
+        # 分类 / 搜索 / 只看收藏 筛选均可用
+        assert c.get("/api/library/cards?cat=comic").json()["filtered"] == 7
+        assert c.get("/api/library/cards?cat=nope").status_code == 400
+        assert c.get("/api/library/cards?q=Kodak").json()["filtered"] >= 1
+        fav = c.get("/api/library/cards?favorite=true").json()
+        assert fav["filtered"] == 0 and fav["items"] == []
+        # 只读读取不会凭空写出 library.json
+        assert not (data_dir / "library.json").exists()
+    # LAN 外部访问同样要鉴权
+    with TestClient(app, client=("192.168.1.20", 5555)) as ext:
+        assert ext.get("/api/library/cards").status_code == 401
+        assert ext.post("/api/library/cards/img-real-1/favorite").status_code == 401
+
+
+def test_library_card_favorites_persist_and_keep_builtin(cfg):
+    """收藏 / 取消收藏持久化：不复制不删除内置卡，不动用户提示词，重启后仍在。"""
+    app = create_app(ctx=AppContext(cfg))
+    with TestClient(app) as c:
+        r = c.post("/api/library/cards/img-real-1/favorite")
+        assert r.status_code == 200, r.text
+        assert r.json()["favorite"] is True and r.json()["card"]["id"] == "img-real-1"
+        assert r.json()["card"]["favorite"] is True and r.json()["card"]["builtin"] is True
+        fav = c.get("/api/library/cards?favorite=true").json()
+        assert [x["id"] for x in fav["items"]] == ["img-real-1"] and fav["favorites"] == 1
+        # 用户手动保存一条提示词：内置 32 张和收藏都不受影响
+        p = c.post("/api/library/prompts", json={"text": "my own prompt", "title": "我的收藏"}).json()
+        assert c.get("/api/library/cards").json()["filtered"] == 32
+        assert c.post("/api/library/cards/aud-bgm-prompts/favorite").json()["favorite"] is True
+        assert c.post("/api/library/cards/not-a-card/favorite").status_code == 404
+    # library.json 只存收藏 id，不内嵌卡片本体
+    lib = json.loads((Path(cfg.get("paths.data_dir")) / "library.json").read_text(encoding="utf-8"))
+    assert lib["card_favorites"] == ["img-real-1", "aud-bgm-prompts"]
+    assert len(lib["prompts"]) == 1
+    # 模拟重启：收藏持久、内置卡 32 张完整、内容未变、用户提示词还在
+    app2 = create_app(ctx=AppContext(cfg))
+    with TestClient(app2) as c2:
+        body = c2.get("/api/library/cards").json()
+        assert body["total"] == 32 and len(body["items"]) == 32 and body["favorites"] == 2
+        assert {x["id"] for x in c2.get("/api/library/cards?favorite=true").json()["items"]} == {"img-real-1", "aud-bgm-prompts"}
+        assert all(not x["favorite"] for x in body["items"] if x["id"] not in {"img-real-1", "aud-bgm-prompts"})
+        assert c2.get("/api/library/cards/img-real-1").json()["card"]["prompt"] == pc.get_card("img-real-1")["prompt"]
+        # 取消收藏也能持久化
+        assert c2.post("/api/library/cards/img-real-1/favorite").json()["favorite"] is False
+        prompts = c2.get("/api/library/prompts").json()["items"]
+        assert len(prompts) == 1 and prompts[0]["text"] == "my own prompt"
+    with TestClient(create_app(ctx=AppContext(cfg))) as c3:
+        assert c3.get("/api/library/cards?favorite=true").json()["favorites"] == 1
+        assert {x["id"] for x in c3.get("/api/library/cards?favorite=true").json()["items"]} == {"aud-bgm-prompts"}
+        assert len(c3.get("/api/library/cards").json()["items"]) == 32
+
+
+def test_library_cards_survive_bad_local_json(cfg):
+    """本地 library.json 残缺 / 旧收藏 id 失效：依旧不丢 32 张内置卡，只保留有效收藏。"""
+    data_dir = Path(cfg.get("paths.data_dir"))
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "library.json").write_text(json.dumps({"prompts": [], "card_favorites": ["gone-card", "img-real-1", "img-real-1"]}), encoding="utf-8")
+    with TestClient(create_app(ctx=AppContext(cfg))) as c:
+        body = c.get("/api/library/cards").json()
+        assert len(body["items"]) == 32 and body["favorites"] == 1
+        assert [x["id"] for x in c.get("/api/library/cards?favorite=true").json()["items"]] == ["img-real-1"]
+        # 损坏的 JSON 也不崩，照样 32 张
+        (data_dir / "library.json").write_text("{not json", encoding="utf-8")
+    with TestClient(create_app(ctx=AppContext(cfg))) as c2:
+        assert len(c2.get("/api/library/cards").json()["items"]) == 32
 
 
 # ============================================================

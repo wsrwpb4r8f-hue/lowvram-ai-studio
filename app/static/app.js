@@ -112,7 +112,7 @@
       if (tab) tab.classList.add("active");
       if (b.dataset.tab === "gallery") loadGallery();
       if (b.dataset.tab === "queue") loadQueue();
-      if (b.dataset.tab === "tools") { loadLibrary(); loadCharacters(); }
+      if (b.dataset.tab === "tools") { loadLibrary(); loadCharacters(); loadPromptCards(); loadWildcardLibs(); }
       if (b.dataset.tab === "launcher") refreshLogs();
       if (b.dataset.tab === "models") { loadCatalog(); loadDownloads(); }
       if (b.dataset.tab === "settings") { renderSettings(); loadBridgeConfig(); loadExperimental(); loadBackups(); }
@@ -124,7 +124,6 @@
       if (b.dataset.tab === "grid") loadGridTab();
       if (b.dataset.tab === "post") loadPostTab();
       if (b.dataset.tab === "projects") loadProjects();
-      if (b.dataset.tab === "tools") loadWildcardLibs();
     });
   });
   function switchTab(tab) {
@@ -863,7 +862,7 @@
       $("#libList").innerHTML = (r.items || []).map((p) =>
         '<div class="list-item"><span>' + (p.favorite ? "⭐ " : "") + "<b>" + esc(p.title) + "</b> · " + esc(p.text.slice(0, 80)) + "</span>" +
         '<span><button class="btn small" data-lib-use="' + p.id + '">用</button> <button class="btn small ghost" data-lib-fav="' + p.id + '">收藏</button></span></div>'
-      ).join("") || '<div class="hint">还没有收藏的提示词</div>';
+      ).join("") || '<div class="hint">还没有手动保存的提示词（上方 32 张内置卡片已就绪，可直接搜、筛选、收藏、填入）</div>';
       state.libItems = r.items || [];
       $$("[data-lib-use]").forEach((b) => b.addEventListener("click", () => {
         const it = state.libItems.find((x) => x.id === b.dataset.libUse);
@@ -1635,7 +1634,6 @@
       }
       if (!state.ocComicSel && state.ocComicPresets.length) state.ocComicSel = state.ocComicPresets[0].id;
       renderOcComicCards();
-      if (!state.pcLoaded) loadPromptCards();
     } catch (e) { toast("读取一键模板失败：" + e.message, false); }
   }
   async function ocCameraBuildOrLaunch(launch) {
@@ -1730,12 +1728,17 @@
   $("#btnOcComicBuild") && $("#btnOcComicBuild").addEventListener("click", () => ocComicBuild(!!($("#ocComicStart") && $("#ocComicStart").checked)));
   $("#btnOcComicOpen") && $("#btnOcComicOpen").addEventListener("click", () => openOcComicProject(false));
 
-  // ================= v4.3.0：32 张全链路提示词卡片（只读 + 一键填入） =================
+  // ================= v4.3.0：32 张全链路提示词卡片（内置 + 收藏 + 一键填入） =================
+  const PC_FAV_CAT = "__fav__";
   function renderPcCatTabs() {
     const box = $("#pcCatTabs");
     if (!box) return;
     const cats = (state.pcSummary && state.pcSummary.categories) || [];
-    const all = [{ id: "", label: "全部", count: (state.pcCards || []).length }].concat(cats);
+    const favCount = (state.pcCards || []).filter((c) => c.favorite).length;
+    const all = [{ id: "", label: "全部", count: (state.pcCards || []).length }]
+      .concat(cats)
+      .concat([{ id: PC_FAV_CAT, label: "⭐ 收藏", count: favCount }]);
+    if (!all.some((c) => c.id === state.pcCat)) state.pcCat = "";
     box.innerHTML = all.map((c) =>
       '<button class="btn small ' + (state.pcCat === c.id ? "primary" : "ghost") + '" data-pc-cat="' + esc(c.id) + '">' + esc(c.label) + " " + esc(c.count) + '</button>'
     ).join("");
@@ -1744,7 +1747,8 @@
   function pcFilteredCards() {
     const q = (state.pcQuery || "").trim().toLowerCase();
     return (state.pcCards || []).filter((c) => {
-      if (state.pcCat && c.cat !== state.pcCat) return false;
+      if (state.pcCat === PC_FAV_CAT) { if (!c.favorite) return false; }
+      else if (state.pcCat && c.cat !== state.pcCat) return false;
       if (!q) return true;
       return (c.id + " " + c.title + " " + c.param + " " + c.prompt + " " + (c.note || "")).toLowerCase().includes(q);
     });
@@ -1754,8 +1758,9 @@
     if (!grid) return;
     renderPcCatTabs();
     const items = pcFilteredCards();
+    const favCount = (state.pcCards || []).filter((c) => c.favorite).length;
     const count = $("#pcCount");
-    if (count) count.textContent = "共 " + (state.pcCards || []).length + " 张 · 当前显示 " + items.length + " 张（只读）";
+    if (count) count.textContent = "内置卡片共 " + (state.pcCards || []).length + " 张 · 已收藏 " + favCount + " 张 · 当前显示 " + items.length + " 张（内置卡只读，收藏记录可持久保存）";
     grid.innerHTML = items.map((c) =>
       '<div class="style-card" data-pc-id="' + esc(c.id) + '">' +
       '<div class="nm">' + esc(c.title) + ' <span class="small-text">[' + esc(c.cat_label) + ']</span></div>' +
@@ -1763,25 +1768,39 @@
       '<div class="tag" style="white-space:pre-wrap">' + esc(c.prompt) + '</div>' +
       '<div class="tag">' + esc(c.note || "") + '</div>' +
       '<div class="row wrap"><button class="btn small primary" data-pc-fill="' + esc(c.id) + '">➡️ ' + esc(c.fill_target_label || "填入提示词框") + '</button>' +
-      '<button class="btn small ghost" data-pc-copy="' + esc(c.id) + '">📋 复制</button></div>' +
+      '<button class="btn small ghost" data-pc-copy="' + esc(c.id) + '">📋 复制</button>' +
+      '<button class="btn small ghost" data-pc-fav="' + esc(c.id) + '">' + (c.favorite ? "⭐ 已收藏" : "☆ 收藏") + '</button></div>' +
       '</div>'
-    ).join("") || '<div class="hint">没有匹配的卡片</div>';
+    ).join("") || '<div class="hint">' + (state.pcCat === PC_FAV_CAT ? "还没有收藏的卡片，点卡片上的「☆ 收藏」即可" : "没有匹配的卡片") + '</div>';
     $$("[data-pc-fill]", grid).forEach((b) => b.addEventListener("click", () => fillPromptCard(b.dataset.pcFill)));
     $$("[data-pc-copy]", grid).forEach((b) => b.addEventListener("click", async () => {
       const c = (state.pcCards || []).find((x) => x.id === b.dataset.pcCopy);
       if (!c) return;
       try { await navigator.clipboard.writeText(c.prompt); toast("已复制提示词：" + c.title); } catch (e) { toast("复制失败，请手动选中复制", false); }
     }));
+    $$("[data-pc-fav]", grid).forEach((b) => b.addEventListener("click", () => togglePcFavorite(b.dataset.pcFav)));
+  }
+  async function togglePcFavorite(cardId) {
+    try {
+      const r = await api("/api/library/cards/" + encodeURIComponent(cardId) + "/favorite", { method: "POST" });
+      const c = (state.pcCards || []).find((x) => x.id === cardId);
+      if (c) c.favorite = !!(r && r.favorite !== undefined ? r.favorite : !c.favorite);
+      renderPromptCards();
+      toast(c && c.favorite ? "已收藏：" + c.title : "已取消收藏");
+    } catch (e) { toast("收藏失败：" + e.message, false); }
   }
   async function loadPromptCards() {
     try {
-      const r = await api("/api/v2/prompt-cards");
+      let r;
+      try { r = await api("/api/library/cards"); }
+      catch (err) { r = await api("/api/v2/prompt-cards"); }
       state.pcCards = r.items || [];
-      state.pcSummary = r.summary || null;
+      state.pcSummary = r.summary || (r.categories ? { categories: r.categories, total: r.total } : null);
       state.pcLoaded = true;
       renderPromptCards();
     } catch (e) { toast("读取提示词卡片失败：" + e.message, false); }
   }
+  $("#btnOpenPromptLib") && $("#btnOpenPromptLib").addEventListener("click", () => switchTab("tools"));
   function fillPromptCard(cardId) {
     const c = (state.pcCards || []).find((x) => x.id === cardId);
     if (!c) return;

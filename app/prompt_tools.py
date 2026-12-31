@@ -8,6 +8,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
+from . import prompt_cards
+
 # ---------------- 中文→英文 本地词典（按短语长度从长到短匹配） ----------------
 ZH_EN_GLOSSARY: dict[str, str] = {
     # 人像/人物
@@ -111,13 +113,19 @@ def apply_prompt_pipeline(prompt: str, template: dict, *, auto_translate: bool =
 
 # ---------------- 提示词库 / 角色卡 ----------------
 class LibraryStore:
-    """提示词库 + 收藏 + 角色卡，存在 data_dir/library.json。"""
+    """提示词库 + 收藏 + 角色卡，存在 data_dir/library.json。
+
+    32 张内置提示词卡片（app/prompt_cards.py）是代码内只读数据，不写进 library.json、
+    也不依赖本地已有 JSON：library.json 里只保存「内置卡收藏 id 列表」（card_favorites），
+    所以全新空配置目录启动也立刻能列出全部 32 张内置卡，收藏/取消收藏不会丢内置卡，
+    也不会动用户手动保存的 prompts。
+    """
 
     def __init__(self, data_dir: Path):
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.path = self.data_dir / "library.json"
-        self.data: dict[str, Any] = {"prompts": [], "characters": []}
+        self.data: dict[str, Any] = {"prompts": [], "characters": [], "card_favorites": []}
         self.load()
 
     def load(self) -> None:
@@ -127,6 +135,14 @@ class LibraryStore:
                 if isinstance(loaded, dict):
                     self.data["prompts"] = loaded.get("prompts") or []
                     self.data["characters"] = loaded.get("characters") or []
+                    favs = loaded.get("card_favorites") or []
+                    if isinstance(favs, list):
+                        # 只保留仍然存在的内置卡 id，去重保序
+                        seen: list[str] = []
+                        for cid in favs:
+                            if isinstance(cid, str) and cid in prompt_cards.CARDS_BY_ID and cid not in seen:
+                                seen.append(cid)
+                        self.data["card_favorites"] = seen
             except Exception:
                 pass
 
@@ -172,6 +188,44 @@ class LibraryStore:
             self.save()
             return True
         return False
+
+    # 内置 32 张提示词卡片的收藏（只存 id，卡片本体永远从 prompt_cards 读取）
+    def card_favorites(self) -> list[str]:
+        return list(self.data.get("card_favorites") or [])
+
+    def is_card_favorite(self, card_id: str) -> bool:
+        return card_id in self.card_favorites()
+
+    def toggle_card_favorite(self, card_id: str) -> dict:
+        cid = str(card_id or "").strip()
+        if cid not in prompt_cards.CARDS_BY_ID:
+            raise KeyError(f"没有这张内置提示词卡片：{cid or '（空）'}")
+        favs = self.card_favorites()
+        if cid in favs:
+            favs.remove(cid)
+            fav = False
+        else:
+            favs.append(cid)
+            fav = True
+        self.data["card_favorites"] = favs
+        self.save()
+        card = prompt_cards.get_card(cid)
+        card["favorite"] = fav
+        card["builtin"] = True
+        return card
+
+    def list_builtin_cards(self, cat: str | None = None, q: str | None = None, favorite_only: bool = False) -> list[dict]:
+        """内置 32 张卡片 + 收藏状态（永远来自代码内数据，不读本地 JSON 的卡片列表）。"""
+        cards = prompt_cards.list_cards(cat or None, q or None)
+        favs = set(self.card_favorites())
+        out: list[dict] = []
+        for c in cards:
+            c["favorite"] = c["id"] in favs
+            c["builtin"] = True
+            if favorite_only and not c["favorite"]:
+                continue
+            out.append(c)
+        return out
 
     # 角色卡
     def add_character(self, name: str, appearance: str = "", outfit: str = "", personality: str = "", prompt_en: str = "", negative: str = "") -> dict:

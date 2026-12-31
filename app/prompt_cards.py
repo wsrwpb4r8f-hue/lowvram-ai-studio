@@ -4,7 +4,7 @@
 - image 生图 8 张（FLUX.2/3 Klein 官方散文写法）
 - camera 运镜 10 张（MiniMax H3 / FastH3-Omni：Loop Forge + GASP + Reactor + Leadde）
 - comic 漫剧 7 张（AI 漫剧导演分镜 + 工业规范）
-- audio 声音 5 张（对白 / 配音 / 字幕节奏 / BGM）
+- audio 声音对白 5 张（对白 / 配音 / 字幕节奏 / BGM）
 - guide 秘籍 2 张（FLUX Klein 铁律、H3 实测避坑）
 
 只读模块：不写文件、不联网；每张卡片带 `fill_target`（对应前端提示词框的 DOM id），
@@ -22,7 +22,7 @@ CAT_LABELS: dict[str, str] = {
     "image": "生图",
     "camera": "运镜",
     "comic": "漫剧",
-    "audio": "声音",
+    "audio": "声音对白",
     "guide": "秘籍",
 }
 

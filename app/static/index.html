@@ -464,14 +464,9 @@
         </details>
       </div>
       <div class="card">
-        <h2>🃏 32 张全链路提示词卡片（只读 · 一键填入）</h2>
-        <div class="hint">来自内置卡片库（生图 8 · 运镜 10 · 漫剧 7 · 声音 5 · 秘籍 2），原文照搬不改字。点卡片上的「填入」会写进对应提示词框并切到对应页签（生图提示词 / 生视频提示词 / 成片剧本 / 配音语气 / BGM 描述）；「复制」只复制到剪贴板。</div>
-        <div class="row wrap">
-          <div id="pcCatTabs" class="row wrap"></div>
-          <input id="pcQuery" placeholder="搜标题 / 提示词 / 备注" style="min-width:220px" />
-        </div>
-        <div id="pcCount" class="hint"></div>
-        <div id="pcGrid" class="style-grid"></div>
+        <h2>🃏 32 张全链路提示词卡片</h2>
+        <div class="hint">已内置进「🧰 创作工具 → 提示词库与收藏」（生图 8 · 运镜 10 · 漫剧 7 · 声音对白 5 · 秘籍 2），点卡片可一键套用到生图 / 生视频 / 成片剧本 / 配音 / BGM 提示词框。</div>
+        <button class="btn small primary" id="btnOpenPromptLib">📚 打开提示词库与收藏</button>
       </div>
     </section>
 
@@ -498,9 +493,19 @@
 
     <!-- ============ 创作工具 ============ -->
     <section id="tab-tools" class="tab">
+      <div class="card" id="promptLibraryCard">
+        <h2>🃏 提示词库与收藏（内置 32 张全链路提示词卡片）</h2>
+        <div class="hint">内置卡片随工作台代码打包（生图 8 · 运镜 10 · 漫剧 7 · 声音对白 5 · 秘籍 2），<b>全新空数据目录也立即可用，不依赖本地 JSON</b>。点「填入」会写进对应提示词框并切到对应页签（生图提示词 / 生视频提示词 / 成片剧本 / 配音语气 / BGM 描述）；点「☆ 收藏」把卡片加入收藏（收藏只记录卡片编号，存在数据目录 library.json，不会复制或删除内置卡）；「复制」只复制到剪贴板。</div>
+        <div class="row wrap">
+          <div id="pcCatTabs" class="row wrap"></div>
+          <input id="pcQuery" placeholder="搜标题 / 提示词 / 备注" style="min-width:220px" />
+        </div>
+        <div id="pcCount" class="hint"></div>
+        <div id="pcGrid" class="style-grid"></div>
+      </div>
       <div class="grid-2">
         <div class="card">
-          <h2>提示词库与收藏</h2>
+          <h2>我的提示词（手动保存）</h2>
           <div class="row wrap">
             <input id="libText" placeholder="粘贴一条好用的提示词" style="min-width:260px" />
             <input id="libTitle" placeholder="标题（可选）" />
