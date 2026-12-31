@@ -6,8 +6,8 @@
 3. Qwen-Image-Edit-2511 工作流节点链（FluxKontextMultiReferenceLatentMethod / shift=3.1 / CFG 3~4 / 步数 20–40）；
 4. SeedVR2 3B 原生放大（1 步 / CFG=1、tiled 512/128、Split auto、4n+1 校验、color_correction_method 强制 lab 不得 none）；
 5. RIFE v4.26 校验常量；Qwen3-TTS 1.7B 5 位中文音色 / bfloat16+sdpa / 24kHz 升 48kHz + loudnorm / GpuMutex 严格串行；
-6. 2026-12-31 真机回填：Qwen-Image-Edit-2511 / Kokoro v1.1-zh / flux3 默认步数转正 verified_real_device；
-   SeedVR2 放大效果 / RIFE 补帧效果 / Qwen3-TTS 推理未回传，仍诚实标 pending_real_device_test。
+6. 2026-12-31 真机回填：Qwen-Image-Edit-2511 / Kokoro v1.1-zh / flux3 默认步数 / SeedVR2 3B 放大 / RIFE v4.26 补帧
+   转正 verified_real_device；仅 Qwen3-TTS 推理未回传，仍诚实标 pending_real_device_test。
 """
 from __future__ import annotations
 
@@ -349,7 +349,8 @@ def test_seedvr2_workflow_locked_params():
     assert refs["unet"] == ["seedvr2_3b_int8_convrot.safetensors"]
     assert refs["vae"] == ["seedvr2_ema_vae_fp16.safetensors"]
     spec = v43.SEEDVR2_3B
-    assert spec["status"] == "pending_real_device_test"
+    assert spec["status"] == "verified_real_device"
+    assert "unverified_note" not in spec and "verified_note" in spec
     files = {f["role"]: f for f in spec["files"]}
     assert files["unet"]["size_gb"] == 3.46 and any(a["size_gb"] == 2.00 for a in files["unet"]["alternatives"])
     assert files["vae"]["size_gb"] == 0.501
@@ -396,8 +397,8 @@ def test_rife_v4_26_checksum_and_catalog(cfg, tmp_path):
     spec = v43.RIFE_V4_26
     assert spec["file"] == "rife4.26.pkl" and spec["size_mb"] == 24.6
     assert spec["sha256"] == "45c7f74156704769dc9f85cfcaf8552e1e926f9399dcfa3a553dee88fac6f53f"
-    assert spec["status"] == "pending_real_device_test"
-    assert "真机" in spec["unverified_note"]
+    assert spec["status"] == "verified_real_device"
+    assert "真机" in spec["verified_note"]
     miss = v43.verify_rife_file(tmp_path / "nope.pkl")
     assert miss["ok"] is False and miss["match"] is False and miss["unverified"] is True
     f = tmp_path / "rife4.26.pkl"
@@ -411,9 +412,9 @@ def test_rife_v4_26_checksum_and_catalog(cfg, tmp_path):
     cat = VideoPostProcessor(cfg).catalog()
     assert len(cat["items"]) == len(OP_SPECS)
     assert cat["rife_v4_26"]["sha256"] == v43.RIFE_V4_26_SHA256
-    assert cat["rife_v4_26"]["status"] == "pending_real_device_test"
-    assert cat["seedvr2_3b"]["status"] == "pending_real_device_test"
-    assert "待真机" in cat["note"] or "待本机" in cat["note"] or "待" in cat["note"]
+    assert cat["rife_v4_26"]["status"] == "verified_real_device"
+    assert cat["seedvr2_3b"]["status"] == "verified_real_device"
+    assert "实测通过" in cat["note"] and "待补核" in cat["note"]
 
 
 # ============================================================
@@ -428,6 +429,8 @@ def test_qwen3_tts_spec_voices_and_defaults(cfg):
     assert spec["mix"]["sample_rate"] == 48000 and "loudnorm=I=-16" in spec["mix"]["loudnorm"]
     assert "1.7B" in spec["instruct_note"] and "0.6B" in spec["instruct_note"]
     assert "GpuMutex" in spec["serial"] and spec["status"] == "pending_real_device_test"
+    # #238 口径：Kokoro v1.1-zh 已是正式中文配音路线，不阻塞 v4.3.0，如实写清未实测
+    assert "Kokoro" in spec["unverified_note"] and "不阻塞" in spec["unverified_note"]
 
     assert [v["id"] for v in QWEN_SPEAKERS] == EXPECTED_VOICES
     q = TTS_SPECS["qwen3_tts"]
@@ -595,8 +598,9 @@ def test_v43_presets_api_and_lan_auth(cfg):
         data = r.json()
         assert data["schema"] == v43.SCHEMA and data["unverified"] is True
         assert data["qwen_image_edit_2511"]["status"] == "verified_real_device"
-        for key in ("seedvr2_3b", "rife_v4_26", "qwen3_tts_1_7b_customvoice"):
-            assert data[key]["status"] == "pending_real_device_test"
+        assert data["seedvr2_3b"]["status"] == "verified_real_device"
+        assert data["rife_v4_26"]["status"] == "verified_real_device"
+        assert data["qwen3_tts_1_7b_customvoice"]["status"] == "pending_real_device_test"
         assert data["kokoro_v1_1_zh"]["status"] == "verified_real_device"
         assert data["seedvr2_3b"]["params"]["color_correction_method"] == "lab"
         assert data["seedvr2_3b"]["params"]["color_correction_method"] != "none"
@@ -655,14 +659,14 @@ def test_seedvr2_and_rife_real_device_download_constants(cfg, tmp_path):
     assert unet["download_path"].endswith("diffusion_models/seedvr2_3b_int8_convrot.safetensors")
     assert vae["download_path"].endswith("vae/seedvr2_ema_vae_fp16.safetensors")
     assert v43.SEEDVR2_3B["download_status"] == "verified_real_device"
-    # 放大效果尚未回传，整体仍诚实标 pending_real_device_test
-    assert v43.SEEDVR2_3B["status"] == "pending_real_device_test"
+    # 2026-12-31 #241 放大效果已真机验证 → 整体转正 verified_real_device
+    assert v43.SEEDVR2_3B["status"] == "verified_real_device"
 
     rife = v43.RIFE_V4_26
     assert rife["size_bytes"] == 24_636_301 and rife["size_mb"] == 24.6
     assert rife["sha256"] == "45c7f74156704769dc9f85cfcaf8552e1e926f9399dcfa3a553dee88fac6f53f"
     assert rife["checksum_verified_real_device"] is True and rife["download_status"] == "verified_real_device"
-    assert rife["status"] == "pending_real_device_test"
+    assert rife["status"] == "verified_real_device"
 
     # verify_rife_file 同时比对字节数与 SHA-256
     f = tmp_path / "rife4.26.pkl"
@@ -720,6 +724,49 @@ def test_qwen_and_kokoro_real_device_verified_1231():
     assert kr["date"] == "2026-12-31" and kr["voice"] == "zf_001"
     assert kr["duration_s"] == 4.9 and kr["output_bytes"] == 235244 and kr["elapsed_s"] == 29.5
     assert kr["output"].endswith("kokoro_sample_20261231.wav")
+
+
+def test_seedvr2_and_rife_real_device_verified_1231():
+    # 2026-12-31 #241：SeedVR2 3B 2× 放大与 RIFE v4.26 24→48fps 补帧真机转正
+    s = v43.SEEDVR2_3B
+    assert s["status"] == "verified_real_device"
+    assert "unverified_note" not in s and "verified_note" in s
+    warn = s["runtime_warning"]
+    assert "3.1s/帧" in warn and "5876 MiB" in warn and "WanGP" in warn and "游戏" in warn
+    sd = s["real_device"]
+    assert sd["date"] == "2026-12-31" and sd["outcome"] == "success"
+    assert sd["resolution_in"] == "832x480" and sd["resolution_out"] == "1664x960" and sd["scale_multiplier"] == 2
+    assert sd["steps"] == 1 and sd["cfg"] == 1.0 and sd["sampler"] == "euler" and sd["scheduler"] == "simple"
+    assert sd["denoise"] == 1.0 and sd["seed"] == 42 and sd["low_vram"] is True
+    assert sd["models"] == ["seedvr2_3b_int8_convrot", "seedvr2_ema_vae_fp16"]
+    assert sd["cold_run_s"] == 12.1 and sd["steady_s_per_frame"] == 3.1
+    assert sd["frames_est"] == 107 and sd["est_107_frames_min"] == 5.5
+    assert sd["vram_peak_mib"] == 5876
+    assert sd["output"].endswith("seedvr2_test_2x.png") and sd["output_bytes"] == 2280908
+    assert "红边" in sd["finding"] and "绘画笔触" in sd["finding"]
+    assert any("红边" in g for g in s["gotchas"]) and any("WanGP" in g for g in s["gotchas"])
+    assert s["params"]["verified_low_vram"] is True
+
+    r = v43.RIFE_V4_26
+    assert r["status"] == "verified_real_device"
+    assert "unverified_note" not in r and "verified_note" in r
+    dep = r["deploy"]
+    assert dep["node_pack"] == "ComfyUI-Frame-Interpolation"
+    assert "__init__.py.orig" in dep["node_pack_note"] and "未新装" in dep["node_pack_note"]
+    assert dep["checkpoint"] == "ckpts/rife/rife426.pth"
+    assert "198→158" in dep["checkpoint_note"] and "原文件未动" in dep["checkpoint_note"]
+    rd = r["real_device"]
+    assert rd["date"] == "2026-12-31" and rd["outcome"] == "success"
+    assert rd["params"] == {"multiplier": 2, "fast_mode": True, "ensemble": True, "scale": 1.0, "dtype": "float32"}
+    assert rd["output_fps"] == 48 and rd["output_frames"] == 213 and rd["output_resolution"] == "832x480"
+    assert rd["output"].endswith("rife_test_48fps.mp4") and rd["output_bytes"] == 2183351
+    assert rd["elapsed_s"] == 12.2 and rd["vram_peak_mib"] == 2036
+    assert "拖影" in rd["finding"]
+
+    # 全仓库仅剩 Qwen3-TTS 仍诚实 pending_real_device_test
+    t = v43.QWEN3_TTS_17B_CUSTOMVOICE
+    assert t["status"] == "pending_real_device_test"
+    assert "Kokoro" in t["unverified_note"] and "不阻塞" in t["unverified_note"]
 
 
 def test_ascii_cache_env_strengthened(cfg, tmp_path):

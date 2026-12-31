@@ -1,4 +1,4 @@
-"""v4.3.0 新模型链路预设 —— 已回填 RTX 5070 Laptop 8GB 真机实测（2026-12-30 #105；2026-12-31 #209/#226/#229）。
+"""v4.3.0 新模型链路预设 —— 已回填 RTX 5070 Laptop 8GB 真机实测（2026-12-30 #105；2026-12-31 #209/#226/#229/#241）。
 
 诚实口径（`seed=42`, `832×480`, 5s，同帧同种子）：
 - 已定稿（`verified_real_device`）：
@@ -25,9 +25,21 @@
     CLIP type=flux3 + flux2-vae，1024×1024，seed 42）8/16/24 步各 2 轮：稳态 4.2s / 8.1s / 12.1s
     （约 0.5s/步线性），同参数双轮 sha256 严格一致、三组哈希互不相同 → 步数真生效；8 步已干净完整，
     16 步花瓣/水面细节略收敛，24 步无可见增益（8–16 步饱和）→ 默认保持 16 步，8 步作快速档，不推荐 24 步作默认。
+  - （2026-12-31 #241）**SeedVR2 3B 放大转正**：ComfyUI 原生节点（SeedVR2Preprocess / Conditioning / PostProcessing +
+    VAEEncodeTiled/DecodeTiled tile_size=512 / overlap=128 + KSampler 1 步 / cfg=1 / euler+simple / denoise=1 / seed=42），
+    模型 `seedvr2_3b_int8_convrot` + `seedvr2_ema_vae_fp16`，`--lowvram`；输入 `test_combat_w06.mp4` 第 50 帧 832×480
+    （`lanczos` 预放大 x2）→ 输出 1664×960（`E:\\成品\\seedvr2_test_2x.png`，2,280,908 B）；冷跑（含模型加载）12.1s、
+    稳态 3.1s/帧（107 帧约 5.5 分钟）、显存峰值 5876 MiB；比 `lanczos x2` 明显锐利（头发/衣纹/边缘细节回来，背景呈
+    绘画笔触），有轻微红边过锐伪影（如实标注）；运行时别与 WanGP / 游戏同跑。
+  - （2026-12-31 #241）**RIFE v4.26 补帧转正**：新装 `ComfyUI-Frame-Interpolation` 到 `custom_nodes`（精简
+    `__init__.py` 只导入 RIFE，原备份 `__init__.py.orig`，未新装 pip 包）；`rife4.26.pkl`（sha256 45c7f741…）转
+    `ckpts/rife/rife426.pth`（去 `module.` 前缀 + 去 `teacher`/`caltime` 训练键，198→158 键，原文件未动）；
+    输入 `test_combat_w06.mp4` 832×480 24fps 107 帧，multiplier=2 / fast_mode / ensemble / scale=1.0 / float32 →
+    输出 48fps 213 帧 832×480（`E:\\成品\\rife_test_48fps.mp4`，2,183,351 B），耗时 12.2s、显存峰值 2036 MiB；
+    抽插帧对比手臂位置居中、无明显拖影/变形。
 - 仍未完成（诚实保留 `pending_real_device_test`）：
-  - SeedVR2 3B / RIFE v4.26：下载字节与哈希（前缀/完整）已真机核验，但放大/补帧出片效果尚未回传；
-  - Qwen3-TTS 1.7B-CustomVoice：真机权重推理与串行切换时序仍待本机实测。
+  - Qwen3-TTS 1.7B-CustomVoice：真机权重推理与串行切换时序仍待本机实测（#238 口径：Kokoro v1.1-zh 已是正式中文配音
+    路线，不阻塞 v4.3.0，Release 说明里如实写清未实测）。
 """
 from __future__ import annotations
 
@@ -361,7 +373,7 @@ def validate_qwen_edit_cfg(cfg: float | None) -> float:
 
 
 # ============================================================
-# 2) SeedVR2 3B 原生放大（ComfyUI v0.28+）—— 下载已真机校验（完整哈希待补核）
+# 2) SeedVR2 3B 原生放大（ComfyUI v0.28+）—— 2026-12-31 真机转正（完整哈希待补核）
 # ============================================================
 SEEDVR2_TILE_SIZE = 512
 SEEDVR2_TILE_OVERLAP = 128
@@ -382,16 +394,53 @@ SEEDVR2_VAE_SHA256_SUFFIX = "2ca1"
 SEEDVR2_UNET_DOWNLOAD_PATH = f"{SEEDVR2_REPO_ID}/resolve/main/diffusion_models/seedvr2_3b_int8_convrot.safetensors"
 SEEDVR2_VAE_DOWNLOAD_PATH = f"{SEEDVR2_REPO_ID}/resolve/main/vae/seedvr2_ema_vae_fp16.safetensors"
 
+SEEDVR2_RUNTIME_WARNING = (
+    "⚠️ 稳态约 3.1s/帧（107 帧约 5.5 分钟）、显存峰值 5876 MiB：运行时避免同开 WanGP / 游戏；有轻微红边过锐伪影。"
+)
+
 SEEDVR2_3B: dict[str, Any] = {
     "id": "seedvr2_3b",
     "name": "SeedVR2 3B 原生视频放大（ComfyUI v0.28+ 内置节点）",
     "license": "Apache-2.0",
-    "status": PENDING_REAL_DEVICE_TEST,
+    "status": VERIFIED_REAL_DEVICE,
     "download_status": VERIFIED_REAL_DEVICE,
-    "unverified_note": (
-        "2026-12-30 真机：去掉 split_files/ 前缀后下载成功（旧路径 404），主模/VAE 字节数精确核对、"
-        "SHA-256 前缀已核（完整哈希待补核）；3B 放大的真机出片效果尚未回传，整体仍标 pending_real_device_test。"
+    "runtime_warning": SEEDVR2_RUNTIME_WARNING,
+    "verified_note": (
+        "2026-12-31 真机（RTX 5070 Laptop 8GB，--lowvram）跑通：ComfyUI 原生节点 SeedVR2Preprocess / Conditioning / "
+        "PostProcessing + VAEEncodeTiled/DecodeTiled（tile_size=512 / overlap=128）+ KSampler（1 步 / cfg=1 / euler+simple / "
+        "denoise=1 / seed=42），模型 seedvr2_3b_int8_convrot + seedvr2_ema_vae_fp16；输入 test_combat_w06.mp4 第 50 帧 "
+        "832×480（lanczos 预放大 x2）→ 输出 1664×960（E:\\成品\\seedvr2_test_2x.png，2,280,908 B）；"
+        "冷跑（含模型加载）12.1s、稳态 3.1s/帧（107 帧约 5.5 分钟）、显存峰值 5876 MiB；"
+        "比 lanczos x2 明显锐利（头发/衣纹/边缘细节回来，背景呈绘画笔触），有轻微红边过锐伪影。"
     ),
+    "real_device": {
+        "date": REAL_DEVICE_DATE_1231,
+        "device": "RTX 5070 Laptop 8GB（--lowvram）",
+        "outcome": "success",
+        "input": "test_combat_w06.mp4 第 50 帧 832×480（lanczos 预放大 x2）",
+        "resolution_in": "832x480",
+        "resolution_out": "1664x960",
+        "scale_multiplier": 2,
+        "sampler": "euler",
+        "scheduler": "simple",
+        "steps": 1,
+        "cfg": 1.0,
+        "denoise": 1.0,
+        "seed": 42,
+        "low_vram": True,
+        "models": ["seedvr2_3b_int8_convrot", "seedvr2_ema_vae_fp16"],
+        "cold_run_s": 12.1,
+        "steady_s_per_frame": 3.1,
+        "frames_est": 107,
+        "est_107_frames_min": 5.5,
+        "vram_peak_mib": 5876,
+        "output": "E:\\成品\\seedvr2_test_2x.png",
+        "output_bytes": 2280908,
+        "finding": (
+            "比 lanczos x2 明显锐利：头发/衣纹/边缘细节回来，背景呈绘画笔触；有轻微红边过锐伪影（如实标注）；"
+            "稳态 3.1s/帧 → 107 帧约 5.5 分钟，显存峰值 5876 MiB，运行时避免同开 WanGP / 游戏。"
+        ),
+    },
     "docs": "https://docs.comfy.org/tutorials/utility/seedvr2",
     "download_path_fix": {
         "date": REAL_DEVICE_DATE,
@@ -460,6 +509,7 @@ SEEDVR2_3B: dict[str, Any] = {
         "color_correction_options": list(SEEDVR2_COLOR_CORRECTION_ALLOWED),
         "color_correction_forbidden": list(SEEDVR2_COLOR_CORRECTION_FORBIDDEN),
         "scale_multiplier_default": 2,
+        "verified_low_vram": True,
     },
     "gotchas": [
         "一步模型：KSampler 锁死 1 步 / CFG=1，别改步数。",
@@ -467,6 +517,8 @@ SEEDVR2_3B: dict[str, Any] = {
         "手动切段时 frames_per_chunk 必须满足 4n+1（1/5/9/13/17/21…），否则节点直接报错。",
         "Post-Process SeedVR2 Output 的 color_correction_method 官方模板默认 none（会偏色），本工作台强制默认 lab（可选 wavelet），不得为 none。",
         "下载路径不要带 split_files/ 前缀（真机实测 404）；正确路径：Comfy-Org/SeedVR2/resolve/main/diffusion_models/seedvr2_3b_int8_convrot.safetensors 与 .../vae/seedvr2_ema_vae_fp16.safetensors。",
+        "⚠️ 真机口径（2026-12-31 #241）：--lowvram，KSampler 1 步 / cfg=1 / euler+simple / denoise=1 / seed=42；稳态约 3.1s/帧（107 帧约 5.5 分钟）、显存峰值 5876 MiB，运行时避免同开 WanGP / 游戏。",
+        "真机观感：比 lanczos x2 明显锐利，头发/衣纹/边缘细节回来，背景呈绘画笔触；有轻微红边过锐伪影（如实标注，不夸大）。",
     ],
 }
 
@@ -506,7 +558,7 @@ def seedvr2_chunk_inputs(mode: str = "auto", frames_per_chunk: Any = None) -> di
 
 
 # ============================================================
-# 3) RIFE v4.26 补帧 —— 下载字节 & SHA-256 已真机完整核验
+# 3) RIFE v4.26 补帧 —— 2026-12-31 真机转正（下载字节 & SHA-256 完整核验）
 # ============================================================
 RIFE_V4_26_SHA256 = "45c7f74156704769dc9f85cfcaf8552e1e926f9399dcfa3a553dee88fac6f53f"
 RIFE_V4_26_SIZE_BYTES = 24_636_301
@@ -525,8 +577,42 @@ RIFE_V4_26: dict[str, Any] = {
     "checksum_note": "2026-12-30 真机（E:\\muse\\downloads\\rife4.26.pkl）：24,636,301 bytes，SHA-256 45c7f741…f53f 与常量完全一致。",
     "license": "MIT（WanGP 官方单文件）",
     "source": "WanGP 官方单文件 rife4.26.pkl",
-    "status": PENDING_REAL_DEVICE_TEST,
-    "unverified_note": "下载字节数与 SHA-256 已真机完整核验；24→48 fps 的真机补帧效果尚未回传，仍待实测。",
+    "status": VERIFIED_REAL_DEVICE,
+    "deploy": {
+        "date": REAL_DEVICE_DATE_1231,
+        "node_pack": "ComfyUI-Frame-Interpolation",
+        "node_pack_dir": "ComfyUI/custom_nodes/ComfyUI-Frame-Interpolation",
+        "node_pack_note": (
+            "2026-12-31 新装到 custom_nodes：精简 __init__.py 只导入 RIFE（原文件备份为 __init__.py.orig），未新装任何 pip 包。"
+        ),
+        "checkpoint": "ckpts/rife/rife426.pth",
+        "checkpoint_note": (
+            "由 rife4.26.pkl（sha256 45c7f741…f53f）转换：去 module. 前缀 + 去 teacher/caltime 训练键，198→158 键；原文件未动。"
+        ),
+    },
+    "real_device": {
+        "date": REAL_DEVICE_DATE_1231,
+        "device": "RTX 5070 Laptop 8GB",
+        "outcome": "success",
+        "input": "test_combat_w06.mp4 832×480 24fps 107 帧",
+        "params": {"multiplier": 2, "fast_mode": True, "ensemble": True, "scale": 1.0, "dtype": "float32"},
+        "output_fps": 48,
+        "output_frames": 213,
+        "output_resolution": "832x480",
+        "output": "E:\\成品\\rife_test_48fps.mp4",
+        "output_bytes": 2183351,
+        "elapsed_s": 12.2,
+        "vram_peak_mib": 2036,
+        "finding": "抽插帧对比手臂位置居中，无明显拖影/变形。",
+    },
+    "verified_note": (
+        "2026-12-31 真机（RTX 5070 Laptop 8GB）补帧跑通：输入 test_combat_w06.mp4 832×480 24fps 107 帧，"
+        "multiplier=2 / fast_mode / ensemble / scale=1.0 / float32 → 48fps 213 帧 832×480"
+        "（E:\\成品\\rife_test_48fps.mp4，2,183,351 B），耗时 12.2s、显存峰值 2036 MiB；"
+        "抽插帧对比手臂位置居中、无明显拖影/变形。部署：新装 ComfyUI-Frame-Interpolation（精简 __init__.py 只导入 RIFE，"
+        "原备份 __init__.py.orig，未新装 pip 包）；rife4.26.pkl 转 ckpts/rife/rife426.pth（去 module. 前缀 + 去 teacher/caltime "
+        "训练键，198→158 键，原文件未动）。"
+    ),
 }
 
 
@@ -561,7 +647,7 @@ def verify_rife_file(path: str | Path) -> dict[str, Any]:
         "expected_size_bytes": RIFE_V4_26_SIZE_BYTES,
         "size_bytes": size,
         "size_match": size_match,
-        "note": "哈希/字节数匹配只代表文件与真机核验过的 rife4.26.pkl 一致；24→48 补帧效果仍待实测。",
+        "note": "哈希/字节数匹配只代表文件与真机核验过的 rife4.26.pkl 一致；补帧需按 deploy 转成 ckpts/rife/rife426.pth 给 ComfyUI-Frame-Interpolation 用（2026-12-31 真机已补帧通过）。",
         "unverified": True,
     }
 
@@ -629,7 +715,7 @@ QWEN3_TTS_17B_CUSTOMVOICE: dict[str, Any] = {
     "model": QWEN3_TTS_17B_MODEL,
     "license": "Apache-2.0",
     "status": PENDING_REAL_DEVICE_TEST,
-    "unverified_note": "加载参数与 5 位中文音色按官方/社区核实；真机权重推理与串行切换时序待本机实测。",
+    "unverified_note": "加载参数与 5 位中文音色按官方/社区核实；真机权重推理与串行切换时序待本机实测（#238 口径：Kokoro v1.1-zh 已是正式中文配音路线，不阻塞 v4.3.0，Release 说明里如实写清未实测）。",
     "load_params": dict(QWEN3_TTS_17B_LOAD_PARAMS),
     "voices": [dict(v) for v in QWEN3_TTS_CHINESE_VOICES],
     "instruct_supported": True,

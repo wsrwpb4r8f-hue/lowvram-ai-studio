@@ -172,7 +172,7 @@ def build_catalog(config) -> list[dict]:
             "hash_status": "prefix_only_full_pending",
             "download_status": "verified_real_device",
             "vram_8gb": rate_for_8gb(size_bytes=3_458_259_704, filename="seedvr2_3b_int8_convrot.safetensors", quant="int8"),
-            "note": "2026-12-30 真机：下载路径不要带 split_files/ 前缀（旧路径实测 404）。字节数 3,458,259,704 已核对，SHA-256 前缀 c3dec8bc…a157 已核（完整哈希待补核）；放 ComfyUI/models/diffusion_models/。可选 NVFP4 备选 seedvr2_3b_nvfp4.safetensors（2.00GB，同目录）。真机放大效果待实测。",
+            "note": "2026-12-30 真机：下载路径不要带 split_files/ 前缀（旧路径实测 404）。字节数 3,458,259,704 已核对，SHA-256 前缀 c3dec8bc…a157 已核（完整哈希待补核）；放 ComfyUI/models/diffusion_models/。可选 NVFP4 备选 seedvr2_3b_nvfp4.safetensors（2.00GB，同目录）。2026-12-31 真机放大实测通过（832×480→1664×960，稳态 3.1s/帧、冷跑 12.1s、显存峰值 5876 MiB）。",
         },
         {
             "key": "seedvr2_3b_vae",
