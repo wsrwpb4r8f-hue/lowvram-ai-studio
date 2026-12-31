@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "低显存 AI 工作台"
-VERSION = "4.3.1"
+VERSION = "4.3.2"
 
 SECRET_KEYS = ("civitai_api_key", "hf_token")
 

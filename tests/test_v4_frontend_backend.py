@@ -139,7 +139,7 @@ def test_bat_and_ps1_encoding_and_zero_delete():
 
 def test_spec_hiddenimports_cover_all_app_modules_and_v4():
     spec = (ROOT / "packaging" / "lowvram_studio.spec").read_text(encoding="utf-8")
-    assert "v4.3.1" in spec
+    assert "v4.3.2" in spec
     stems = [p.stem for p in sorted((ROOT / "app").glob("*.py")) if p.stem != "__init__"]
     missing = [m for m in stems if f'"app.{m}"' not in spec]
     assert missing == [], f"spec hiddenimports 缺少模块：{missing}"
@@ -149,9 +149,9 @@ def test_spec_hiddenimports_cover_all_app_modules_and_v4():
 
 
 def test_version_alignment_across_docs():
-    assert "v4.3.1" in (ROOT / "README.md").read_text(encoding="utf-8")[:400]
-    assert "v4.3.1" in (ROOT / "REPORT.md").read_text(encoding="utf-8")[:600]
-    assert "v4.3.1" in HTML
+    assert "v4.3.2" in (ROOT / "README.md").read_text(encoding="utf-8")[:400]
+    assert "v4.3.2" in (ROOT / "REPORT.md").read_text(encoding="utf-8")[:600]
+    assert "v4.3.2" in HTML
     assert (ROOT / "AUDIT_V4.md").exists()
     audit = (ROOT / "AUDIT_V4.md").read_text(encoding="utf-8")
     assert "回归测试" in audit and "ComfyUI" in audit

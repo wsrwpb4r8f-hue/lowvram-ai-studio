@@ -1,12 +1,25 @@
-# 低显存 AI 工作台（lowvram-ai-studio）— 交付报告（v4.3.1）
+# 低显存 AI 工作台（lowvram-ai-studio）— 交付报告（v4.3.2）
 
-> 版本：**v4.3.1 正式发布（2026-12-31，tag `v4.3.1`）** ← 基线 v4.3.0
-> 本版：修复首次向导 / 体检把外部 Kokoro 独立环境（`E:\muse\kokoro-venv`）误报为「配音后端未检测到」的问题——自动探测外部 Kokoro venv 与模型目录，如实分开报告配音 / 配乐状态，`synthesize()` 复用探测到的 python；真机体检 `ok=9, warn=0, fail=0`。v4.3.0 全部能力保留（去 SDXL 默认引用、32 张提示词卡片、Qwen-Image-Edit-2511 / SeedVR2 3B / RIFE v4.26 / Qwen3-TTS 严格串行、真机实测回填）；仍保留 `QWEN3_TTS_17B_CUSTOMVOICE: pending_real_device_test`。
-> 发行包：无（本次不打包、不改旧 v4.3.0 等 zip）
+> 版本：**v4.3.2 正式发布（2026-12-31，tag `v4.3.2`）** ← 基线 v4.3.1
+> 本版：修复「🧰 创作工具 → 提示词库与收藏」在全新安装下为空的问题——32 张内置提示词卡片（生图 8 / 运镜 10［填入生视频提示词框］/ 漫剧 7 / 声音对白 5 / 秘籍 2）真正内置进「提示词库与收藏」并随工具页签打开即加载，新增卡片收藏持久化（`library.json` 的 `card_favorites`，不复制不删除内置卡）；其余同 v4.3.1，仍保留 `QWEN3_TTS_17B_CUSTOMVOICE: pending_real_device_test`。
+> 发行包：由 Release 工作流构建 `lowvram-ai-studio-v4.3.2.zip` + `SHA256SUMS.txt`（不改旧 v4.3.1 等 zip）
 
 ---
 
-## v4.3.1 摘要（本次）
+## v4.3.2 摘要（本次）
+
+1. **根因**：32 张提示词卡片区原先放在「⚡ 一键模板」页、只在打开该页签时加载；「🧰 创作工具 → 提示词库与收藏」只读 `library.json` 里用户手动保存的提示词，全新安装为空。
+2. **卡片搬进「创作工具 → 提示词库与收藏」**：`app/static/index.html` 把 `#pcCatTabs` / `#pcQuery` / `#pcCount` / `#pcGrid` 移到创作工具页顶部，打开工具页签即加载；「⚡ 一键模板」页保留跳转按钮 `#btnOpenPromptLib`。分类口径不变：生图 8 / 运镜 10（填入生视频提示词框 `vidPrompt`）/ 漫剧 7 / 声音对白 5 / 秘籍 2。
+3. **后端新接口**：`app/prompt_tools.py` 的 `LibraryStore` 新增 `card_favorites` / `is_card_favorite` / `toggle_card_favorite` / `list_builtin_cards`；`app/server.py` 新增 `GET /api/library/cards`（`cat` / `q` / `favorite` 筛选，空数据目录也返回 32 张）、`GET /api/library/cards/{card_id}`、`POST /api/library/cards/{card_id}/favorite`（收藏 / 取消收藏）。卡片本体永远来自只读 `app/prompt_cards.py`；`library.json` 只存收藏 id，加载时去重、过滤已失效 id，坏 JSON 不崩；沿用现有 LAN 鉴权。
+4. **前端**：`app/static/app.js` 新增 `⭐ 收藏` 筛选（`PC_FAV_CAT`）、每张卡的「☆ 收藏 / ⭐ 已收藏」按钮与 `togglePcFavorite()`；`loadPromptCards()` 优先读 `/api/library/cards`（失败回退 `/api/v2/prompt-cards`）；空提示词库文案改为引导使用上方 32 张内置卡。
+5. **分类标签**：`app/prompt_cards.py` 的 `audio` 标签改为「声音对白」。
+6. **测试**：`tests/test_v4_3_skeleton.py` 新增 3 个 pytest（空数据目录 32 张 + 字段 / `fill_target` 齐全 + 分类 / 搜索 / 只看收藏 + LAN 401；收藏 / 取消收藏持久化且不丢内置卡、不动用户提示词；残缺 / 坏 JSON 兜底）+ 前端接线断言；版本断言升 4.3.2。
+7. **保留未变**：`QWEN3_TTS_17B_CUSTOMVOICE: pending_real_device_test` 诚实标注保留；未改 `.github/workflows/`。
+8. **测试**：`python -m pytest -q` 本地 **437 passed**；`node --check app/static/app.js` 通过；`scripts/package_release.py --verify-only` ok（version 4.3.2）。
+
+---
+
+## v4.3.1 摘要（存档）
 
 1. **外部 Kokoro 独立 venv 自动探测**：`app/audio_pipeline.py` 新增只读 `detect_kokoro_environment(config)`（绝不 import torch / kokoro）：优先级 **环境变量**（`LOWVRAM_KOKORO_PYTHON`/`KOKORO_PYTHON`、`LOWVRAM_KOKORO_VENV`/`KOKORO_VENV`）→ **显式配置** `audio.kokoro.python` / `audio.kokoro.venv` → `app/v43_presets.py` 记录的 `E:\muse\kokoro-venv` → 工作台主 venv；先看 site-packages 里是否有 kokoro 包（不执行代码），再用 `importlib.util.find_spec` 轻量探测（5s 超时）；返回 `source`（`external_venv` / `main_venv`）、`python`、`venv_path`、`kokoro_model_dir`、`origin`。
 2. **模型目录自动探测**：`_detect_kokoro_model_dir`：环境变量 `LOWVRAM_KOKORO_MODEL_DIR`/`KOKORO_MODEL_DIR` → 配置 `audio.kokoro.model_dir` → 预设 `E:\muse\kokoro-model` → venv 同级 `kokoro-model`。

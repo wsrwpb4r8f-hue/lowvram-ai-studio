@@ -1,11 +1,21 @@
-# 低显存 AI 工作台（LowVRAM AI Studio）v4.3.1
+# 低显存 AI 工作台（LowVRAM AI Studio）v4.3.2
 
 > 面向 8GB 显存笔记本（RTX 5070 Laptop 8GB / Blackwell sm_120）的「本地 AI 生图生视频统一工作台」。
 > 全程中文、说人话：**选风格 → 写提示词 → 选画幅 → 出图/出视频/成片 → 配音配乐 → 后处理**，不用碰任何节点。
 > 桌面只多一个快捷方式「低显存AI工作台」，ComfyUI 和 WanGP 在后台各自独立运行，**不占 C 盘、不删旧文件**。
+> v4.3.2（2026-12-31 正式发布）：修复「🧰 创作工具 → 提示词库与收藏」在全新安装下为空的问题——32 张内置提示词卡片（生图 8 / 运镜 10［填入生视频提示词框］/ 漫剧 7 / 声音对白 5 / 秘籍 2）真正内置进「提示词库与收藏」、打开工具页签即加载，新增卡片收藏持久化（`library.json` 的 `card_favorites`，不复制不删除内置卡）；其余同 v4.3.1。
 > v4.3.1（2026-12-31 正式发布）：修复首次向导 / 体检把已装好的外部 Kokoro 独立环境（`E:\muse\kokoro-venv`）误报为「配音后端未检测到」的问题——自动探测外部 Kokoro venv 与模型目录，如实分开报告配音 / 配乐后端状态，`synthesize()` 复用探测到的 python；真机体检 `ok=9, warn=0, fail=0`；其余同 v4.3.0。
 > v4.3.0（2026-12-31 正式发布）：彻底移除 SDXL 默认引用、内置 32 张全链路提示词卡片、接入 Qwen-Image-Edit-2511 改图 / SeedVR2 3B 原生放大 / RIFE v4.26 补帧 / Qwen3-TTS 1.7B-CustomVoice 严格串行；2026-12-30 晚（#105）与 2026-12-31（#209 / #226 / #229 / #241）RTX 5070 8GB 真机实测已回填（`verified_real_device`）：FastH3-Omni 步数、LoRA 权重、Qwen-Image-Edit-2511、Kokoro v1.1-zh、flux3 步数、SeedVR2 3B 放大、RIFE v4.26 补帧均已定版；仅 Qwen3-TTS 真机推理未回传，诚实保留 `pending_real_device_test`（#238 口径：Kokoro 已是正式中文配音路线，不阻塞 v4.3.0）。
 > v4.2.0 新增 **⚡ 一键模板**：**首帧抄运镜**（8 张运镜卡 → `minimax_h3_fasth3_omni` Ref2VA 一键出片）与 **漫剧分镜**（4 张 9:16 竖屏卡片 → 现有 `storyboard.py` 工程一键展开）。
+
+## 🆕 v4.3.2 修复（提示词库内置 32 张卡 + 收藏持久化）
+
+- **根因**：32 张提示词卡片区原先放在「⚡ 一键模板」页、只在打开该页签时加载；而「🧰 创作工具 → 提示词库与收藏」只读 `library.json` 里用户手动保存的提示词，全新安装为空。
+- **卡片搬进「创作工具 → 提示词库与收藏」**：`app/static/index.html` 把卡片网格（`#pcCatTabs` / `#pcQuery` / `#pcCount` / `#pcGrid`）移到创作工具页顶部，打开工具页签即加载；「⚡ 一键模板」页保留跳转按钮 `#btnOpenPromptLib`。32 张卡口径不变：**生图 8 / 运镜 10（填入生视频提示词框）/ 漫剧 7 / 声音对白 5 / 秘籍 2**。
+- **新接口（内置卡 + 收藏）**：`GET /api/library/cards`（支持 `cat` / `q` / `favorite` 筛选，全新空数据目录也立刻返回 32 张）、`GET /api/library/cards/{id}`、`POST /api/library/cards/{id}/favorite`（收藏 / 取消收藏）。卡片本体只读，来自 `app/prompt_cards.py`；收藏只把卡片 id 存进 `library.json` 的 `card_favorites`，**不复制、不删除内置卡**，坏 JSON / 失效 id 自动兜底，重启后收藏仍在，用户手动保存的提示词不受影响。
+- **前端**：新增「⭐ 收藏」筛选项与每张卡的「☆ 收藏 / ⭐ 已收藏」按钮；声音分类标签改为「声音对白」；空提示词库文案改为引导使用上方 32 张内置卡；卡片可一键填入生图 / 生视频 / 成片剧本 / 配音语气 / BGM 提示词框。
+- **测试**：新增 pytest —— 空数据目录启动即 32 张、字段与 `fill_target` 齐全、收藏 / 取消收藏持久化、坏 JSON 兜底、LAN 外部访问 401、前端接线。
+- **未变**：`QWEN3_TTS_17B_CUSTOMVOICE: pending_real_device_test` 诚实标注保留；未改 `.github/workflows/`。
 
 ## 🆕 v4.3.1 修复（外部 Kokoro venv 自动识别）
 

@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller onedir 打包规格（v4.3.1，**未在 Windows 上实际跑通**）。
+"""PyInstaller onedir 打包规格（v4.3.2，**未在 Windows 上实际跑通**）。
 
 用途：给不想装 Python 的人一个「免环境」的绿色包（onedir 比 onefile 稳：不用每次解压到
 %TEMP%、启动快、杀软误报少）。
