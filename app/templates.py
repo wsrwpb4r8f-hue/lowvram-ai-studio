@@ -154,7 +154,7 @@ TEMPLATES: list[dict[str, Any]] = [
         "name": "二次元",
         "icon": "🌸",
         "tagline": "干净线稿 · 鲜明色彩 · 日系插画",
-        "desc": "FLUX.2 [klein] 4B 4 步出二次元插画（8GB 用 FP8 量化本 + 低于 1.5MP 分辨率）；换上 FLUX.3 Klein（flux3）模型时默认 16 步（占位，待本机实测）。",
+        "desc": "FLUX.2 [klein] 4B 4 步出二次元插画（8GB 用 FP8 量化本 + 低于 1.5MP 分辨率）；换上 FLUX.3 Klein（flux3）模型时默认 16 步（真机对照定版：16 步约 8s，8 步快速档约 4s）。",
         "engine": "flux2_klein",
         "model_key": "flux2_klein_4b",
         "fallback_model_keys": [],
@@ -202,7 +202,7 @@ TEMPLATES: list[dict[str, Any]] = [
         "name": "国风",
         "icon": "🏮",
         "tagline": "水墨意境 · 工笔细节 · 东方审美",
-        "desc": "FLUX.2 [klein] 4B 4 步出国风画面（水墨 / 工笔 / 汉服元素），可叠加你已装的国风 LoRA（可选）；flux3 模型默认 16 步（占位，待本机实测）。",
+        "desc": "FLUX.2 [klein] 4B 4 步出国风画面（水墨 / 工笔 / 汉服元素），可叠加你已装的国风 LoRA（可选）；flux3 模型默认 16 步（真机对照定版）。",
         "engine": "flux2_klein",
         "model_key": "flux2_klein_4b",
         "fallback_model_keys": [],
@@ -249,11 +249,13 @@ TEMPLATES: list[dict[str, Any]] = [
 
 TEMPLATES_BY_ID = {t["id"]: t for t in TEMPLATES}
 
-# v4.3.0：默认预设里的步数仍是占位值（flux3 16 步等尚未经真机成组对照定版），
-# 统一挂 unverified_preset 标记，绝不当作实测结论展示。
+# v4.3.0：flux3 默认步数已按 2026-12-31 真机 8/16/24 步对照定版（默认 16 步，8 步快速档，24 步无可见增益）。
 for _t in TEMPLATES:
-    _t["preset_status"] = "unverified_preset"
-    _t["preset_note"] = "待本机实测：flux3 默认步数（16 步）等仍为占位值，等真机对照数据回来再定版。"
+    _t["preset_status"] = "verified_real_device"
+    _t["preset_note"] = (
+        "已真机定版（2026-12-31 flux3 8/16/24 步对照）：默认 16 步（约 8s，质量优先），8 步为快速档（约 4s，真实生效）；"
+        "24 步无可见增益，不推荐作默认。"
+    )
 
 # 蒸馏 SDXL（4–8 步）特征词，用于自动调参（仅旧 SDXL 兼容路径使用）
 _DISTILLED_HINTS = ("lightning", "turbo", "hyper", "lcm", "distill", "flash", "schnell")
@@ -290,11 +292,11 @@ def auto_tune_for_checkpoint(checkpoint_name: str, params: dict) -> dict:
     return out
 
 
-FLUX3_KLEIN_DEFAULT_STEPS = 16  # unverified_preset：占位值，待本机实测后定版
+FLUX3_KLEIN_DEFAULT_STEPS = 16  # verified_real_device（2026-12-31 真机 8/16/24 步对照）：默认 16 步，8 步快速档
 
 
 def default_steps_for_family(template: dict, family: str | None = None) -> int:
-    """按 Klein 家族给推荐默认步数：flux3 → 16（占位 unverified_preset），flux2/其他 → 模板原值（4）。"""
+    """按 Klein 家族给推荐默认步数：flux3 → 16（真机定版），flux2/其他 → 模板原值（4）。"""
     if str(family or "").lower() == "flux3":
         return int(template.get("flux3_default_steps", FLUX3_KLEIN_DEFAULT_STEPS))
     return int(template["steps"])

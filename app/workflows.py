@@ -546,7 +546,7 @@ def build_qwen_image_edit_2511(
     filename_prefix: str = "LVStudio_qwen_edit",
     loras: list[dict] | None = None,
 ) -> dict:
-    """Qwen-Image-Edit-2511 改图工作流（骨架，未真机跑通，等本机实测）。
+    """Qwen-Image-Edit-2511 改图工作流（2026-12-31 真机跑通：#226）。
 
     节点链依据 docs.comfy.org（2026-12-24）与 comfy.org 模板：
     - ``UnetLoaderGGUF`` → ``ModelSamplingAuraFlow(shift=3.1)`` → ``CFGNorm(strength=1)``；
@@ -554,8 +554,8 @@ def build_qwen_image_edit_2511(
     - ``ImageScaleToTotalPixels(lanczos, 1MP)`` 控显存；
     - 正/负 ``TextEncodeQwenImageEditPlus``（最多 image1/2/3）**都经过**
       ``FluxKontextMultiReferenceLatentMethod(index_timestep_zero)``，防串角色；
-    - ``KSampler``：原版 20–40 步（默认保守 28，标 pending_real_device_test）、CFG 3~4（默认 3.5）、
-      euler + simple；严禁 CFG 1 或 7+。
+    - ``KSampler``：原版 20–40 步（默认 20，真机 20 步 / CFG 4 实测 313.74s 跑通）、CFG 3~4（默认 4.0）、
+      euler + simple；严禁 CFG 1 或 7+。⚠️ 单张约 5 分钟、显存峰值约 7.6GB：运行时不要同开 WanGP / 游戏。
     """
     from .v43_presets import (
         QWEN_EDIT_2511_CFGNORM_STRENGTH,

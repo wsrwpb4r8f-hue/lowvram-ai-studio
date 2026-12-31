@@ -6,7 +6,8 @@
 3. Qwen-Image-Edit-2511 工作流节点链（FluxKontextMultiReferenceLatentMethod / shift=3.1 / CFG 3~4 / 步数 20–40）；
 4. SeedVR2 3B 原生放大（1 步 / CFG=1、tiled 512/128、Split auto、4n+1 校验、color_correction_method 强制 lab 不得 none）；
 5. RIFE v4.26 校验常量；Qwen3-TTS 1.7B 5 位中文音色 / bfloat16+sdpa / 24kHz 升 48kHz + loudnorm / GpuMutex 严格串行；
-6. 待真机填报的占位预设统一 unverified_preset / pending_real_device_test，未写死虚假实测值。
+6. 2026-12-31 真机回填：Qwen-Image-Edit-2511 / Kokoro v1.1-zh / flux3 默认步数转正 verified_real_device；
+   SeedVR2 放大效果 / RIFE 补帧效果 / Qwen3-TTS 推理未回传，仍诚实标 pending_real_device_test。
 """
 from __future__ import annotations
 
@@ -184,11 +185,28 @@ def test_frontend_prompt_cards_ui_wired():
 # ============================================================
 # 3) Qwen-Image-Edit-2511 改图工作流
 # ============================================================
-def test_qwen_edit_spec_files_and_pending_marker():
+def test_qwen_edit_spec_files_and_verified_status():
     spec = v43.QWEN_IMAGE_EDIT_2511
     assert spec["license"] == "Apache-2.0"
-    assert spec["status"] == "pending_real_device_test"
-    assert "真机" in spec["unverified_note"] or "待" in spec["unverified_note"]
+    assert spec["status"] == "verified_real_device"
+    assert "unverified_note" not in spec
+    # 醒目提示：单张约 5 分钟、显存峰值约 7.6GB，避开 WanGP / 游戏
+    warn = spec["runtime_warning"]
+    assert "5 分钟" in warn and "7.6GB" in warn and "WanGP" in warn and "游戏" in warn
+    rd = spec["real_device"]
+    assert rd["date"] == "2026-12-31" and rd["outcome"] == "success"
+    assert rd["resolution"] == "1024x1024" and rd["steps"] == 20 and rd["cfg"] == 4.0
+    assert rd["sampler"] == "euler" and rd["scheduler"] == "simple"
+    assert rd["shift"] == 3.1 and rd["cfgnorm_strength"] == 1.0 and rd["seed"] == 42
+    assert rd["low_vram"] is True and rd["vae_decode"] == "GPU"
+    assert rd["prompt_executed_s"] == 313.74 and rd["vram_peak_gb"] == 7.6
+    assert rd["output"].endswith("qwen_edit_pagefile_test_00001_.png") and rd["output_bytes"] == 1551334
+    assert "PagefileOnOsVolume=1" in rd["root_cause"] and "48.4GB" in rd["root_cause"]
+    # 失败历史保留（诚实记账）
+    hist = spec["real_device_history"]
+    assert hist[0]["outcome"] == "disconnected" and hist[0]["vram_peak_gb"] == 7.4
+    assert hist[1]["outcome"] == "vae_decode_crash"
+    assert any("WanGP" in g and "7.6GB" in g for g in spec["gotchas"])
     files = {f["role"]: f for f in spec["files"]}
     assert files["unet"]["filename"] == "qwen-image-edit-2511-Q4_K_M.gguf"
     assert files["unet"]["size_gb"] == 12.84 and files["unet"]["folder"] == "ComfyUI/models/unet/"
@@ -202,8 +220,10 @@ def test_qwen_edit_spec_files_and_pending_marker():
     assert params["clip_type"] == "qwen_image"
     assert params["reference_latents_method"] == "index_timestep_zero"
     assert params["steps_range"] == [20, 40] and params["cfg_range"] == [3.0, 4.0]
-    assert params["steps_default"] == 28 and params["cfg_default"] == 3.5
-    assert params["steps_status"] == "pending_real_device_test"
+    assert params["steps_default"] == 20 and params["cfg_default"] == 4.0
+    assert params["steps_status"] == "verified_real_device"
+    assert params["verified_steps"] == 20 and params["verified_cfg"] == 4.0
+    assert params["verified_low_vram"] is True
 
 
 def test_qwen_edit_workflow_node_chain():
@@ -257,7 +277,7 @@ def test_qwen_edit_workflow_node_chain():
     assert pos_id == set(encodes.keys())
 
     ks = [n for n in wf.values() if n["class_type"] == "KSampler"][0]
-    assert ks["inputs"]["steps"] == 28 and ks["inputs"]["cfg"] == 3.5
+    assert ks["inputs"]["steps"] == 20 and ks["inputs"]["cfg"] == 4.0
     assert ks["inputs"]["sampler_name"] == "euler" and ks["inputs"]["scheduler"] == "simple"
     assert ks["inputs"]["denoise"] == 1.0
     assert wf[ks["inputs"]["positive"][0]]["class_type"] == "FluxKontextMultiReferenceLatentMethod"
@@ -287,13 +307,13 @@ def test_qwen_edit_reference_images_and_param_guards():
             unet_gguf="u.gguf", clip="c.safetensors", vae="v.safetensors",
             image_name="a.png", prompt="p", extra_images=["b.png", "c.png", "d.png"],
         )
-    # 步数 20–40，CFG 3~4：越界都拒绝（1 / 7+ 必烧图）
-    assert v43.validate_qwen_edit_steps(None) == 28
+    # 步数 20–40，CFG 3~4：越界都拒绝（1 / 7+ 必烧图）；None 取真机实测默认 20 步 / CFG 4.0
+    assert v43.validate_qwen_edit_steps(None) == 20
     assert v43.validate_qwen_edit_steps(20) == 20 and v43.validate_qwen_edit_steps(40) == 40
     for bad in (19, 41):
         with pytest.raises(ValueError):
             v43.validate_qwen_edit_steps(bad)
-    assert v43.validate_qwen_edit_cfg(None) == 3.5
+    assert v43.validate_qwen_edit_cfg(None) == 4.0
     assert v43.validate_qwen_edit_cfg(3.0) == 3.0 and v43.validate_qwen_edit_cfg(4.0) == 4.0
     for bad in (1, 2.9, 4.1, 7):
         with pytest.raises(ValueError):
@@ -506,23 +526,19 @@ def test_qwen3_tts_voiceover_goes_through_gpu_mutex(cfg):
 
 
 # ============================================================
-# 7) 待真机填报的占位标记（绝不写假数据）
+# 7) 预设定版状态（2026-12-31 已清零待测项）
 # ============================================================
-def test_pending_presets_marked_not_faked():
-    # v4.3.0（2026-12-30 真机 #105 回填）：只剩 flux3 默认步数仍未定稿（unverified_preset）
-    by_key = {p["key"]: p for p in v43.PENDING_PRESETS}
-    assert set(by_key) == {"flux3_default_steps"}
-    for p in v43.PENDING_PRESETS:
-        assert p["status"] == "unverified_preset"
-        assert "占位" in p["note"] and "待本机实测" in p["note"]
-    assert by_key["flux3_default_steps"]["current_placeholder"] in by_key["flux3_default_steps"]["candidates"]
+def test_all_presets_real_device_verified():
+    # 2026-12-31 真机回填（#229）：flux3 步数已定版，PENDING_PRESETS 清零
+    assert v43.PENDING_PRESETS == []
 
-    # 已真机定稿（verified_real_device）：FastH3-Omni 步数写死 8、BUNNY/Combat 权重 0.6
+    # 已真机定稿（verified_real_device）：FastH3-Omni 步数写死 8、flux3 默认 16 步 / 8 步快速档、
+    # BUNNY/Combat 权重 0.6
     vkeys = {p["key"]: p for p in v43.VERIFIED_PRESETS}
-    assert set(vkeys) == {"fasth3_omni_steps", "bunny_lora_strength", "combat_lora_strength"}
+    assert set(vkeys) == {"fasth3_omni_steps", "flux3_default_steps", "bunny_lora_strength", "combat_lora_strength"}
     for p in v43.VERIFIED_PRESETS:
         assert p["status"] == "verified_real_device"
-        assert p["real_device"]["date"] == "2026-12-30"
+        assert p["real_device"]["date"] in ("2026-12-30", "2026-12-31")
     assert vkeys["fasth3_omni_steps"]["value"] == 8 and vkeys["fasth3_omni_steps"]["locked"] is True
     assert "8/8" in vkeys["fasth3_omni_steps"]["note"] and "逐字节相同" in vkeys["fasth3_omni_steps"]["note"]
     assert vkeys["bunny_lora_strength"]["value"] == 0.6 and vkeys["combat_lora_strength"]["value"] == 0.6
@@ -530,15 +546,34 @@ def test_pending_presets_marked_not_faked():
     assert vkeys["bunny_lora_strength"]["real_device"]["weight_06_seconds"] == 237.1
     assert vkeys["combat_lora_strength"]["real_device"]["weight_0_seconds"] == 422.1
     assert vkeys["combat_lora_strength"]["real_device"]["weight_06_seconds"] == 340.0
+
+    # flux3 步数：8/16/24 步真机对照，默认 16 步，8 步快速档，不推荐 24 步作默认
+    f = vkeys["flux3_default_steps"]
+    assert f["value"] == 16 and f["quick_steps"] == 8 and f["candidates"] == [8, 16, 24]
+    assert f["recommended_max_steps"] == 16
+    fr = f["real_device"]
+    assert fr["date"] == "2026-12-31"
+    assert fr["steady_seconds"] == {"8": 4.2, "16": 8.1, "24": 12.1}
+    assert fr["seconds_per_step"] == 0.5
+    assert fr["deterministic"] is True and fr["steps_effective"] is True
+    assert "sha256" in fr["method"] or "seed" in fr["method"]
+    assert "24 步无可见增益" in fr["finding"] or "无可见增益" in fr["finding"]
+    assert "16 步" in f["note"] and "8 步" in f["note"] and "24 步" in f["note"]
+
     assert v43.default_video_lora_weight("BUNNY_Pure_2D_Anime.safetensors") == 0.6
     assert v43.default_video_lora_weight("loras\\minimax_h3\\Combat_v2.safetensors") == 0.6
     assert v43.default_video_lora_weight("some_other.safetensors") is None
 
-    # 默认生图模板的 flux3 步数仍带 unverified_preset 标记（不写死为实测结论）
+    # 默认生图模板的 flux3 步数已按真机对照定版（verified_real_device）
     for t in TEMPLATES:
-        assert t["preset_status"] == "unverified_preset"
-        assert "待本机实测" in t["preset_note"]
+        assert t["preset_status"] == "verified_real_device"
+        assert "16 步" in t["preset_note"] and "8 步" in t["preset_note"]
     assert get_template("realistic")["flux3_default_steps"] == 16
+    from app.templates import default_steps_for_family
+
+    for t in TEMPLATES:
+        assert default_steps_for_family(t, "flux3") == 16
+        assert default_steps_for_family(t, "flux2") == 4
 
     # 运镜模板（FastH3-Omni）已按真机实测定稿：verified_real_device + 步数锁定 8
     for p in oc.list_camera_presets():
@@ -559,18 +594,22 @@ def test_v43_presets_api_and_lan_auth(cfg):
         assert r.status_code == 200, r.text
         data = r.json()
         assert data["schema"] == v43.SCHEMA and data["unverified"] is True
-        for key in ("qwen_image_edit_2511", "seedvr2_3b", "rife_v4_26", "qwen3_tts_1_7b_customvoice"):
+        assert data["qwen_image_edit_2511"]["status"] == "verified_real_device"
+        for key in ("seedvr2_3b", "rife_v4_26", "qwen3_tts_1_7b_customvoice"):
             assert data[key]["status"] == "pending_real_device_test"
+        assert data["kokoro_v1_1_zh"]["status"] == "verified_real_device"
         assert data["seedvr2_3b"]["params"]["color_correction_method"] == "lab"
         assert data["seedvr2_3b"]["params"]["color_correction_method"] != "none"
         assert data["rife_v4_26"]["sha256"] == v43.RIFE_V4_26_SHA256
         assert [v["id"] for v in data["qwen3_tts_1_7b_customvoice"]["voices"]] == EXPECTED_VOICES
-        assert len(data["pending_presets"]) == 1
-        assert [p["key"] for p in data["pending_presets"]] == ["flux3_default_steps"]
-        assert {p["key"] for p in data["verified_presets"]} == {"fasth3_omni_steps", "bunny_lora_strength", "combat_lora_strength"}
+        assert len(data["pending_presets"]) == 0
+        assert {"fasth3_omni_steps", "flux3_default_steps", "bunny_lora_strength", "combat_lora_strength"} == {p["key"] for p in data["verified_presets"]}
         assert all(p["status"] == "verified_real_device" for p in data["verified_presets"])
+        flux3 = {p["key"]: p for p in data["verified_presets"]}["flux3_default_steps"]
+        assert flux3["value"] == 16 and flux3["quick_steps"] == 8
         assert data["video_lora_folder"] == "loras/minimax_h3/" and data["video_lora_settings_field"] == "activated_loras"
         assert data["real_device_date"] == "2026-12-30"
+        assert data["real_device_date_latest"] == "2026-12-31"
         assert data["prompt_cards"]["total"] == 32
 
         # 工作流预览：Qwen 改图
@@ -662,21 +701,25 @@ def test_seedvr2_and_rife_real_device_download_constants(cfg, tmp_path):
         v43.verify_seedvr2_file(fake, "nope")
 
 
-def test_qwen_and_kokoro_honest_pending_after_real_device_attempt():
+def test_qwen_and_kokoro_real_device_verified_1231():
     q = v43.QWEN_IMAGE_EDIT_2511
-    assert q["status"] == "pending_real_device_test"
-    att = q["real_device_attempt"]
-    assert att["outcome"] == "disconnected" and att["vram_peak_gb"] == 7.4 and att["elapsed_s"] == 160
-    assert "断开" in att["summary"] and "pagefile" in att["summary"]
-    assert q["recommended_retry"]["low_vram"] is True and q["recommended_retry"]["lower_resolution"] is True
-    assert "7.4GB" in q["unverified_note"] and "160 秒" in q["unverified_note"] and "待重测" in q["unverified_note"]
-    assert q["params"]["recommended_low_vram"] is True and q["params"]["recommended_lower_resolution"] is True
-    assert any("lowvram" in g for g in q["gotchas"])
+    assert q["status"] == "verified_real_device"
+    assert q["real_device"]["outcome"] == "success" and q["real_device"]["date"] == "2026-12-31"
+    assert "313.74" in q["verified_note"] and "7.6GB" in q["verified_note"]
+    assert q["params"]["verified_low_vram"] is True
+    assert any("WanGP" in g for g in q["gotchas"])
 
     k = v43.KOKORO_V1_1_ZH
-    assert k["status"] == "pending_real_device_test"
-    assert k["installed"] is False and k["tested"] is False
-    assert "未安装" in k["unverified_note"] and "未实测" in k["unverified_note"]
+    assert k["status"] == "verified_real_device"
+    assert k["installed"] is True and k["tested"] is True
+    assert k["install"]["venv"] == "E:\\muse\\kokoro-venv" and k["install"]["python"] == "3.11"
+    assert k["install"]["packages"]["kokoro"] == "0.9.4" and k["install"]["packages"]["jieba"] == "0.42.1"
+    assert k["install"]["jieba_size_bytes"] == 19214172
+    assert k["install"]["model_size_mb"] == 312.1
+    kr = k["real_device"]
+    assert kr["date"] == "2026-12-31" and kr["voice"] == "zf_001"
+    assert kr["duration_s"] == 4.9 and kr["output_bytes"] == 235244 and kr["elapsed_s"] == 29.5
+    assert kr["output"].endswith("kokoro_sample_20261231.wav")
 
 
 def test_ascii_cache_env_strengthened(cfg, tmp_path):

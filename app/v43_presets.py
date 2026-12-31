@@ -1,25 +1,33 @@
-"""v4.3.0 新模型链路预设 —— 已回填 2026-12-30 晚 RTX 5070 Laptop 8GB 真机实测（#105）。
+"""v4.3.0 新模型链路预设 —— 已回填 RTX 5070 Laptop 8GB 真机实测（2026-12-30 #105；2026-12-31 #209/#226/#229）。
 
 诚实口径（`seed=42`, `832×480`, 5s，同帧同种子）：
 - 已定稿（`verified_real_device`）：
-  - FastH3-Omni pruned 步数**写死 8**：16 步实测 denoising 仍为 8/8，中间帧与 8 步逐字节相同
+  - （2026-12-30 #105）FastH3-Omni pruned 步数**写死 8**：16 步实测 denoising 仍为 8/8，中间帧与 8 步逐字节相同
     （固定 8 步蒸馏，步数参数被忽略）→ UI/后端都不再暴露无效的假步数选项；
-  - BUNNY Pure 2D Anime 默认权重 0.6（237.1s vs 0 权重 261.5s，更干净平涂、线条更稳）；
-  - Combat 默认权重 0.6（340.0s vs 0 权重 422.1s，动作接触更实、更动态）；
-  - WanGP LoRA 必须放 `loras/minimax_h3/` 子目录，settings 字段名是 `activated_loras`（不是 `loras`）；
-  - 下载校验：RIFE v4.26 24,636,301 bytes + SHA-256 完全一致；SeedVR2 3B 去掉 `split_files/`
+  - （2026-12-30 #105）BUNNY Pure 2D Anime 默认权重 0.6（237.1s vs 0 权重 261.5s，更干净平涂、线条更稳）；
+  - （2026-12-30 #105）Combat 默认权重 0.6（340.0s vs 0 权重 422.1s，动作接触更实、更动态）；
+  - （2026-12-30 #105）WanGP LoRA 必须放 `loras/minimax_h3/` 子目录，settings 字段名是 `activated_loras`（不是 `loras`）；
+  - （2026-12-30 #105）下载校验：RIFE v4.26 24,636,301 bytes + SHA-256 完全一致；SeedVR2 3B 去掉 `split_files/`
     前缀后下载成功，主模 3,458,259,704 bytes（SHA-256 前缀 c3dec8bc…a157）、VAE 501,324,814 bytes
     （SHA-256 前缀 20678548…2ca1，完整哈希待补核）；
-  - 缓存路径强制纯英文：TRITON_CACHE_DIR 指向中文路径时，SSH 会话编码会把 WanGP 弄挂；
-    `E:\\muse\\triton-cache` 实测正常 → 工作台统一兜底到 `E:\\lowvram-studio\\cache\\triton`。
+  - （2026-12-30 #105）缓存路径强制纯英文：TRITON_CACHE_DIR 指向中文路径时，SSH 会话编码会把 WanGP 弄挂；
+    `E:\\muse\\triton-cache` 实测正常 → 工作台统一兜底到 `E:\\lowvram-studio\\cache\\triton`；
+  - （2026-12-31 #226）**Qwen-Image-Edit-2511 转正**：此前 VAEDecode 崩溃根因是 D 盘 16GB pagefile 未生效
+    （注册表 `PagefileOnOsVolume=1`）；改为 `0` 重启生效后（总虚拟内存 48.4GB），1024×1024 / 20 步 / CFG 4 /
+    euler+simple / shift 3.1 / CFGNorm 1 / seed 42 / lowvram 正常 **GPU VAE decode** 跑通无崩溃，
+    `Prompt executed in 313.74s`（约 5 分钟）、`status: success`、显存峰值约 7.6GB，
+    输出 `E:\\成品\\qwen_edit_pagefile_test_00001_.png`（1,551,334 B，雪山黄昏背景替换且保持人物主体）；
+    ⚠️ 单张约 5 分钟、显存峰值约 7.6GB，运行时避免同开 WanGP / 游戏；
+  - （2026-12-31 #209）**Kokoro v1.1-zh 转正**：`E:\\muse\\kokoro-venv`（Python 3.11）已装 kokoro 0.9.4 +
+    misaki[zh] + 真 jieba 0.42.1（19,214,172 B，SHA-256 与 PyPI 一致）及模型 312.1MB；中文样音
+    `E:\\成品\\kokoro_sample_20261231.wav`（音色 zf_001，4.9s，235,244 B，CUDA 总耗时 29.5s）；
+  - （2026-12-31 #229）**flux3 步数定版**：`build_flux2_txt2img`（flux3-image-klein-int8-convrot + qwen3vl_4b_int8
+    CLIP type=flux3 + flux2-vae，1024×1024，seed 42）8/16/24 步各 2 轮：稳态 4.2s / 8.1s / 12.1s
+    （约 0.5s/步线性），同参数双轮 sha256 严格一致、三组哈希互不相同 → 步数真生效；8 步已干净完整，
+    16 步花瓣/水面细节略收敛，24 步无可见增益（8–16 步饱和）→ 默认保持 16 步，8 步作快速档，不推荐 24 步作默认。
 - 仍未完成（诚实保留 `pending_real_device_test`）：
-  - Qwen-Image-Edit-2511：2026-12-30 实测补装 GGUF 包后节点正常、工作流已提交，显存冲到 7.4GB，
-    约 160 秒时电脑断连（疑似驱动/内存顶崩，pagefile 待重启生效），结果未确认，不算通过；
-    重测建议：推荐先降分辨率 + 开 lowvram 待重测；
-  - Kokoro v1.1-zh：未安装、未实测；
-  - SeedVR2 3B / RIFE v4.26：下载字节与哈希（前缀/完整）已真机核验，但放大/补帧效果尚未回传；
+  - SeedVR2 3B / RIFE v4.26：下载字节与哈希（前缀/完整）已真机核验，但放大/补帧出片效果尚未回传；
   - Qwen3-TTS 1.7B-CustomVoice：真机权重推理与串行切换时序仍待本机实测。
-- flux3 默认步数（16 步）仍是占位（`unverified_preset`），未写死为实测结论。
 """
 from __future__ import annotations
 
@@ -36,6 +44,8 @@ PENDING_REAL_DEVICE_TEST = "pending_real_device_test"
 VERIFIED_REAL_DEVICE = "verified_real_device"
 REAL_DEVICE_DATE = "2026-12-30"
 REAL_DEVICE_LABEL = "RTX 5070 Laptop 8GB（seed=42, 832×480, 5s, 同帧同种子）"
+REAL_DEVICE_DATE_1231 = "2026-12-31"
+REAL_DEVICE_LABEL_1231 = "RTX 5070 Laptop 8GB（2026-12-31 复测）"
 
 LOUDNORM_FILTER = "loudnorm=I=-16:TP=-1.5:LRA=11"
 MIX_SAMPLE_RATE = 48000
@@ -103,8 +113,41 @@ VIDEO_LORA_DEFAULTS: list[dict[str, Any]] = [
     },
 ]
 
+# ---- 2026-12-31 #229：flux3 步数真机对照定版 ----
+FLUX3_DEFAULT_STEPS = 16
+FLUX3_QUICK_STEPS = 8
+FLUX3_STEPS_REAL_DEVICE: dict[str, Any] = {
+    "key": "flux3_default_steps",
+    "scope": "templates",
+    "label": "FLUX.3 Klein（flux3）默认步数（真机 8/16/24 步对照）",
+    "value": FLUX3_DEFAULT_STEPS,
+    "candidates": [8, 16, 24],
+    "quick_steps": FLUX3_QUICK_STEPS,
+    "recommended_max_steps": 16,
+    "status": VERIFIED_REAL_DEVICE,
+    "real_device": {
+        "date": REAL_DEVICE_DATE_1231,
+        "device": REAL_DEVICE_LABEL_1231,
+        "method": (
+            "build_flux2_txt2img：flux3-image-klein-int8-convrot + qwen3vl_4b_int8（CLIP type=flux3）+ flux2-vae，"
+            "1024×1024，同 seed 42，8/16/24 步各跑 2 轮"
+        ),
+        "steady_seconds": {"8": 4.2, "16": 8.1, "24": 12.1},
+        "seconds_per_step": 0.5,
+        "deterministic": True,
+        "steps_effective": True,
+        "finding": (
+            "稳态（模型已热）8 步 4.2s / 16 步 8.1s / 24 步 12.1s，约 0.5s/步线性；同参数双轮出图 sha256 严格一致"
+            "（确定性），三组哈希互不相同 → 步数真生效（不同于 FastH3）；8 步构图已干净完整，16 步花瓣/水面细节略收敛，"
+            "24 步无可见增益（8–16 步饱和）"
+        ),
+    },
+    "note": "默认保持 16 步（约 8s，质量优先）；8 步作快速档（约 4s，真实生效）；不推荐 24 步作默认。",
+}
+
 VERIFIED_PRESETS: list[dict[str, Any]] = [
     copy.deepcopy(FASTH3_OMNI_STEPS),
+    copy.deepcopy(FLUX3_STEPS_REAL_DEVICE),
     {
         "key": "bunny_lora_strength",
         "scope": "lora.video",
@@ -146,42 +189,81 @@ def default_video_lora_weight(name: str) -> float | None:
 
 
 # ============================================================
-# 1) Qwen-Image-Edit-2511（改图）—— 真机首次尝试断连，仍待重测
+# 1) Qwen-Image-Edit-2511（改图）—— 2026-12-31 真机跑通（#226），已转正
 # ============================================================
-QWEN_EDIT_2511_DEFAULT_STEPS = 28  # 保守取值（官方原版 20–40 步区间内），真机首次尝试未跑完
-QWEN_EDIT_2511_DEFAULT_CFG = 3.5  # 官方原版 CFG 3~4
+QWEN_EDIT_2511_DEFAULT_STEPS = 20  # 2026-12-31 真机实测 20 步跑通（官方原版 20–40 步区间下限）
+QWEN_EDIT_2511_DEFAULT_CFG = 4.0  # 2026-12-31 真机实测 CFG 4 跑通（官方原版 CFG 3~4）
 QWEN_EDIT_2511_SHIFT = 3.1
 QWEN_EDIT_2511_CFGNORM_STRENGTH = 1.0
 QWEN_EDIT_2511_REFERENCE_METHOD = "index_timestep_zero"
+QWEN_EDIT_2511_RUNTIME_WARNING = (
+    "⚠️ 单张约 5 分钟（313.74s）、显存峰值约 7.6GB：运行时避免同开 WanGP / 游戏。"
+)
+QWEN_EDIT_2511_PAGEFILE_ROOT_CAUSE = (
+    "此前 VAEDecode 崩溃的根因：D 盘 16GB pagefile 未生效（注册表 PagefileOnOsVolume=1，SMSS 只考虑系统盘）；"
+    "改为 0 重启生效后（总虚拟内存 48.4GB），正常 GPU VAE decode 跑通无崩溃。"
+)
 
 QWEN_IMAGE_EDIT_2511: dict[str, Any] = {
     "id": "qwen_image_edit_2511",
     "name": "Qwen-Image-Edit-2511（GGUF Q4_K_M 改图，Apache-2.0）",
     "license": "Apache-2.0",
-    "status": PENDING_REAL_DEVICE_TEST,
-    "unverified_note": (
-        "2026-12-30 真机实测（待重测）：补装 gguf 包后节点正常、工作流已提交，显存冲到 7.4GB，"
-        "约 160 秒时电脑断连（疑似驱动/内存顶崩，pagefile 待重启生效），结果未确认，不算通过。"
-        "重测建议：推荐降分辨率 + 开 lowvram 待重测。"
+    "status": VERIFIED_REAL_DEVICE,
+    "runtime_warning": QWEN_EDIT_2511_RUNTIME_WARNING,
+    "verified_note": (
+        "2026-12-31 真机（RTX 5070 Laptop 8GB）跑通：1024×1024、20 步、CFG 4、euler/simple、shift=3.1、"
+        "CFGNorm=1、seed 42、lowvram，正常 GPU VAE decode 无崩溃，Prompt executed in 313.74s（约 5 分钟），"
+        "显存峰值约 7.6GB，输出 E:\\成品\\qwen_edit_pagefile_test_00001_.png（1,551,334 B，"
+        "雪山黄昏背景替换且保持人物主体）。"
     ),
     "docs": "https://docs.comfy.org/tutorials/image/qwen/qwen-image-edit-2511",
-    "real_device_attempt": {
-        "date": REAL_DEVICE_DATE,
-        "device": REAL_DEVICE_LABEL,
-        "outcome": "disconnected",
-        "vram_peak_gb": 7.4,
-        "elapsed_s": 160,
+    "real_device": {
+        "date": REAL_DEVICE_DATE_1231,
+        "device": REAL_DEVICE_LABEL_1231,
+        "outcome": "success",
+        "resolution": "1024x1024",
+        "steps": QWEN_EDIT_2511_DEFAULT_STEPS,
+        "cfg": QWEN_EDIT_2511_DEFAULT_CFG,
+        "sampler": "euler",
+        "scheduler": "simple",
+        "shift": QWEN_EDIT_2511_SHIFT,
+        "cfgnorm_strength": QWEN_EDIT_2511_CFGNORM_STRENGTH,
+        "seed": 42,
+        "low_vram": True,
+        "vae_decode": "GPU",
+        "prompt_executed_s": 313.74,
+        "vram_peak_gb": 7.6,
+        "total_virtual_memory_gb": 48.4,
+        "output": "E:\\成品\\qwen_edit_pagefile_test_00001_.png",
+        "output_bytes": 1551334,
+        "root_cause": QWEN_EDIT_2511_PAGEFILE_ROOT_CAUSE,
         "summary": (
-            "补装 gguf 包后节点正常、工作流已提交；显存冲到 7.4GB，约 160 秒时电脑连接断开"
-            "（疑似驱动/内存顶崩，pagefile 待重启生效），结果未确认，仍标 pending_real_device_test。"
+            "pagefile 生效后正常 GPU VAE decode 跑通：Prompt executed in 313.74s、status: success、"
+            "显存峰值约 7.6GB；出图 1,551,334 B（雪山黄昏背景替换且保持人物主体）。"
         ),
     },
-    "recommended_retry": {
-        "low_vram": True,
-        "lower_resolution": True,
-        "steps_hint": "可先降到区间下限 20 步试跑",
-        "summary": "等电脑重启（pagefile 生效）后重测：推荐默认降分辨率 + 开 lowvram（低显存卸载）再跑，不要直接按 28 步 / 1MP 硬冲。",
-    },
+    "real_device_history": [
+        {
+            "date": REAL_DEVICE_DATE,
+            "device": REAL_DEVICE_LABEL,
+            "outcome": "disconnected",
+            "vram_peak_gb": 7.4,
+            "elapsed_s": 160,
+            "summary": "2026-12-30 首测：显存冲到 7.4GB、约 160 秒时电脑断连（后查明是 pagefile 未生效导致内存顶崩），不算通过。",
+        },
+        {
+            "date": REAL_DEVICE_DATE_1231,
+            "device": REAL_DEVICE_LABEL_1231,
+            "outcome": "vae_decode_crash",
+            "vram_peak_gb": 7.6,
+            "sampling_s": 284,
+            "summary": (
+                "2026-12-31 复测（pagefile 仍未生效）：ComfyUI --cpu-vae --lowvram，采样 20/20 跑完（4 分 44 秒、"
+                "约 14.2s/步、显存峰值约 7.6GB）后在 VAEDecode 处 access violation、0 输出；CPU VAE 也没救回来，"
+                "证明根因是 pagefile。"
+            ),
+        },
+    ],
     "files": [
         {
             "role": "unet",
@@ -232,26 +314,28 @@ QWEN_IMAGE_EDIT_2511: dict[str, Any] = {
         "max_reference_images": 3,
         "steps_default": QWEN_EDIT_2511_DEFAULT_STEPS,
         "steps_range": [20, 40],
-        "steps_status": PENDING_REAL_DEVICE_TEST,
+        "steps_status": VERIFIED_REAL_DEVICE,
+        "verified_steps": 20,
         "cfg_default": QWEN_EDIT_2511_DEFAULT_CFG,
         "cfg_range": [3.0, 4.0],
+        "verified_cfg": 4.0,
         "sampler": "euler",
         "scheduler": "simple",
         "recommended_low_vram": True,
-        "recommended_lower_resolution": True,
-        "recommended_retry_status": PENDING_REAL_DEVICE_TEST,
+        "verified_low_vram": True,
     },
     "gotchas": [
         "正/负 TextEncodeQwenImageEditPlus 都必须经过 FluxKontextMultiReferenceLatentMethod(index_timestep_zero)，否则容易串角色/串图。",
         "原版（不装 4 步 Lightning LoRA）20–40 步、CFG 3~4、euler + simple；严禁误留 CFG 1 或 7 以上（7–8 必烧图过曝）。",
         "ImageScaleToTotalPixels 用 lanczos 缩到 1MP 控显存；参考图最多 3 张（image1/2/3）。",
-        "2026-12-30 真机实测：显存冲到 7.4GB、约 160 秒时电脑断连（疑似驱动/内存顶崩，pagefile 待重启生效），结果未确认；重测请先降分辨率 + 开 lowvram（推荐默认）。",
+        "⚠️ 单张约 5 分钟（1024×1024 / 20 步实测 313.74s）、显存峰值约 7.6GB：运行时不要同开 WanGP / 游戏。",
+        "此前 VAEDecode 崩溃（access violation）根因是 pagefile 未生效（PagefileOnOsVolume=1）：先确认虚拟内存真生效（提交上限明显大于物理内存）再跑，否则采样跑完也会在解码时崩。",
     ],
 }
 
 
 def validate_qwen_edit_steps(steps: int | None) -> int:
-    """Qwen-Image-Edit-2511 步数校验：原版 20–40 步；None 取保守默认 28。"""
+    """Qwen-Image-Edit-2511 步数校验：原版 20–40 步；None 取真机实测默认 20 步。"""
     if steps is None or steps == "":
         return QWEN_EDIT_2511_DEFAULT_STEPS
     try:
@@ -264,7 +348,7 @@ def validate_qwen_edit_steps(steps: int | None) -> int:
 
 
 def validate_qwen_edit_cfg(cfg: float | None) -> float:
-    """Qwen-Image-Edit-2511 CFG 校验：原版只允许 3.0–4.0（严禁 1 或 7+）。"""
+    """Qwen-Image-Edit-2511 CFG 校验：原版只允许 3.0–4.0（严禁 1 或 7+）；None 取真机实测默认 4.0。"""
     if cfg is None or cfg == "":
         return QWEN_EDIT_2511_DEFAULT_CFG
     try:
@@ -565,10 +649,33 @@ KOKORO_V1_1_ZH: dict[str, Any] = {
     "size_note": "约 327MB；纯 CPU 不占显存（与生图/生视频不抢显存，但配音任务仍走 audio 互斥标记）。",
     "native_audio": {"sample_rate": TTS_NATIVE_SAMPLE_RATE, "channels": 1},
     "mix": {"sample_rate": MIX_SAMPLE_RATE, "loudnorm": LOUDNORM_FILTER},
-    "status": PENDING_REAL_DEVICE_TEST,
-    "installed": False,
-    "tested": False,
-    "unverified_note": "2026-12-30 真机：Kokoro 未安装、未实测（当晚没跑），仍标 pending_real_device_test。",
+    "status": VERIFIED_REAL_DEVICE,
+    "installed": True,
+    "tested": True,
+    "install": {
+        "venv": "E:\\muse\\kokoro-venv",
+        "python": "3.11",
+        "packages": {"kokoro": "0.9.4", "misaki[zh]": "已装", "jieba": "0.42.1"},
+        "jieba_size_bytes": 19214172,
+        "jieba_sha256": "与 PyPI 官方一致",
+        "model_dir": "E:\\muse\\kokoro-model",
+        "model_size_mb": 312.1,
+    },
+    "real_device": {
+        "date": REAL_DEVICE_DATE_1231,
+        "device": "RTX 5070 Laptop 8GB（CUDA）",
+        "voice": "zf_001",
+        "duration_s": 4.9,
+        "output": "E:\\成品\\kokoro_sample_20261231.wav",
+        "output_bytes": 235244,
+        "elapsed_s": 29.5,
+        "summary": "中文样音 4.9s / 235,244 B，音色 zf_001，含模型加载总耗时 29.5 秒（CUDA）。",
+    },
+    "verified_note": (
+        "2026-12-31 真机：E:\\muse\\kokoro-venv（Python 3.11）已装 kokoro 0.9.4 + misaki[zh] + 真 jieba 0.42.1"
+        "（19,214,172 B，SHA-256 与 PyPI 一致）及模型 312.1MB；中文样音 E:\\成品\\kokoro_sample_20261231.wav"
+        "（zf_001，4.9s，235,244 B，CUDA 总耗时 29.5s）。"
+    ),
 }
 
 
@@ -579,19 +686,9 @@ def instruct_supported_by(model: str) -> bool:
 
 
 # ============================================================
-# 5) 待真机填报的占位预设（绝不写假数据）—— 仅 flux3 默认步数仍未定稿
+# 5) 待真机填报的占位预设（绝不写假数据）—— 2026-12-31 已清零
 # ============================================================
-PENDING_PRESETS: list[dict[str, Any]] = [
-    {
-        "key": "flux3_default_steps",
-        "scope": "templates",
-        "label": "FLUX.3 Klein（flux3）默认步数",
-        "current_placeholder": 16,
-        "candidates": [8, 16],
-        "status": UNVERIFIED_PRESET,
-        "note": "占位值，待本机实测：flux3 步数（8 vs 16）对照数据未出；未写死为实测结论。",
-    },
-]
+PENDING_PRESETS: list[dict[str, Any]] = []
 
 
 def overview() -> dict[str, Any]:
@@ -610,6 +707,7 @@ def overview() -> dict[str, Any]:
             "video_lora_folder": f"loras/{VIDEO_LORA_SUBDIR}/",
             "video_lora_settings_field": "activated_loras",
             "real_device_date": REAL_DEVICE_DATE,
+            "real_device_date_latest": REAL_DEVICE_DATE_1231,
             "unverified": True,
         }
     )
